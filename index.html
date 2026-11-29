@@ -190,6 +190,13 @@ select.btn-select option{background:#fff;color:var(--ink)}
 .kpi .val2{font-size:12px;color:var(--muted);margin-top:-2px}
 .kpi .val-ex{display:flex;justify-content:space-between;align-items:baseline;gap:8px;margin:8px 0 6px;padding-top:8px;border-top:1px dashed var(--line);font-size:13px;color:var(--muted)}
 .kpi .val-ex b{font-size:18px}
+.camp-tbl{width:100%;border-collapse:collapse;font-size:13px;margin:10px 0 4px}
+.camp-tbl th{font-weight:500;color:var(--muted);font-size:12px;text-align:right;padding:6px 4px;border-bottom:1px solid var(--line);vertical-align:bottom}
+.camp-tbl td{padding:7px 3px;border-bottom:1px solid var(--line)}
+.camp-tbl th{white-space:normal;line-height:1.3}
+.camp-tbl th:not(:first-child),.camp-tbl td.num{text-align:left}
+.camp-tbl td.num{white-space:nowrap}
+.camp-tbl td:first-child{min-width:64px}
 </style>
 </head>
 <body>
@@ -586,7 +593,7 @@ const SCHEMA = {
       {l:'סה"כ', f:t=>`<span class="num">${money((Number(t.price)||0)*(Number(t.students)||0))}</span>`},
       {l:'הוצאות לתלמיד', f:t=>money(perStudentOf(t.campaignId))},
       {l:'סה"כ הוצאות מסלול', f:t=>`<span class="num">${money(perStudentOf(t.campaignId)*(Number(t.students)||0))}</span>`},
-      {l:'רווח סופי למסלול', f:t=>{ const n=Number(t.students)||0; const m=(Number(t.price)||0)*n - perStudentOf(t.campaignId)*n; return `<b class="num ${m>=0?'pos':'neg'}">${money(m)}</b>`; }}
+      {l:'רווח סופי לתלמיד', f:t=>{ const m=(Number(t.price)||0) - perStudentOf(t.campaignId); return `<b class="num ${m>=0?'pos':'neg'}">${money(m)}</b>`; }}
     ]
   },
   products:{
@@ -896,14 +903,17 @@ function campCard(s){
       <span class="badge ${s.profit>=0?'ok':'bad'}">${s.profit>=0?'רווחי':'הפסד'}</span>
     </div>
     <div class="sub" style="margin-top:6px">${num(s.students)} תלמידים</div>
-    <ul class="tracks">${tracks.map(t=>`<li><span>${esc(t.name)} · ${num(t.students)} תלמידים</span><b>${money(t.price)}</b></li>`).join('') || '<li><span>אין מסלולים</span></li>'}</ul>
+    ${tracks.length ? `<div class="table-wrap"><table class="camp-tbl">
+      <thead><tr><th>סוג מסלול</th><th>מספר תלמידים</th><th>רווח סופי לתלמיד</th><th>סה"כ רווח למסלול</th></tr></thead>
+      <tbody>${tracks.map(t => { const per = (Number(t.price)||0) - perStudentOf(t.campaignId); const n = Number(t.students)||0;
+        return `<tr><td>${esc(t.name)}</td><td class="num">${num(n)}</td><td class="num">${money(per)}</td><td class="num"><b class="${per*n>=0?'pos':'neg'}">${money(per*n)}</b></td></tr>`; }).join('')}</tbody>
+    </table></div>` : '<div class="sub" style="margin:10px 0">אין מסלולים</div>'}
     <div class="mini">
       <div><span>הכנסה</span><b>${money(s.course)}</b></div>
       <div><span>הוצאות ישירות</span><b>${money(s.direct)}</b></div>
       <div><span>הקצאה כללית</span><b>${money(s.alloc)}</b></div>
       <div><span>רווח</span><b class="${s.profit>=0?'pos':'neg'}">${money(s.profit)}</b></div>
     </div>
-    <div class="per">רווח לתלמיד: <b class="${s.perStudent>=0?'pos':'neg'}">${money(s.perStudent)}</b></div>
   </div>`;
 }
 
