@@ -406,6 +406,7 @@ const prodName = id => prodById(id)?.name || '—';
 const empById = id => db.employees.find(e=>e.id===id);
 const prodUnitCost = p => (Number(p?.unitCost)||0) + (Number(p?.extraCost)||0);
 const saleUnitProfit = s => (Number(s.price)||0) - prodUnitCost(prodById(s.productId));
+const perStudentOf = campId => db.expenses.filter(e => e.scope==='perStudent' && e.campaignId===campId).reduce((a,e)=>a+(Number(e.amount)||0),0);
 const studentsOf = campId => db.tracks.filter(t=>t.campaignId===campId).reduce((a,t)=>a+(Number(t.students)||0),0);
 
 function toast(msg){
@@ -431,15 +432,6 @@ function expenseRows(y){
     const isCamp = e.scope === 'campaign';
     rows.push({d:e.date, ym:ymOf(e.date), name:e.name, cat, gross:amt, net:expNet(amt,e.vat),
                scope: isCamp ? 'campaign' : 'general', campaignId: isCamp ? e.campaignId : null, vat:!!e.vat});
-  });
-  db.campaigns.forEach(c => {
-    if (Number(c.year)!==y) return;
-    const d = c.date || `${y}-01-01`;
-    db.tracks.filter(t => t.campaignId===c.id && Number(t.perStudentCost)).forEach(t => {
-      const n = Number(t.students)||0, amt = Number(t.perStudentCost)||0;
-      rows.push({d, ym:ymOf(d), name:`הוצאה לתלמיד במסלול ${t.name} (× ${num(n)})`, cat:'הוצאות מסלול',
-                 gross:amt*n, net:expNet(amt,true)*n, scope:'campaign', campaignId:c.id, vat:true});
-    });
   });
   db.recurring.forEach(r => {
     for (let m=1; m<=12; m++){
@@ -520,10 +512,6 @@ function campaignExpenseItems(c){
     const net = e.scope==='perStudent' ? expNet(a,e.vat)*studentsOf(c.id) : expNet(a,e.vat);
     return {d: e.scope==='perStudent' ? c.date : e.date, name:e.name, cat:e.category||'אחר', label:scopeLabel(e), net};
   });
-  db.tracks.filter(t => t.campaignId===c.id && Number(t.perStudentCost)).forEach(t => {
-    const n = Number(t.students)||0, a = Number(t.perStudentCost)||0;
-    items.push({d:c.date, name:`הוצאות קבועות לתלמיד · ${t.name} (${money(a)} × ${num(n)})`, cat:'הוצאות מסלול', label:`מסלול ${t.name}`, net:expNet(a,true)*n});
-  });
   return items.sort((a,b) => String(b.d).localeCompare(String(a.d)));
 }
 // Full result of one campaign. General expenses of the campaign's year are shared by student count.
@@ -587,18 +575,18 @@ const SCHEMA = {
       {k:'campaignId', l:'קמפיין', t:'ref', ref:'campaigns', req:1},
       {k:'name', l:'שם המסלול', t:'text', req:1, ph:'למשל: ללא ליווי'},
       {k:'price', l:'מחיר המסלול', t:'number', req:1},
-      {k:'students', l:'מספר תלמידים במסלול', t:'number', req:1, def:0},
-      {k:'perStudentCost', l:'הוצאות קבועות לתלמיד במסלול', t:'number', def:0}
+      {k:'students', l:'מספר תלמידים במסלול', t:'number', req:1, def:0}
     ],
-    beforeSave:d => { d.price=Number(d.price)||0; d.students=Number(d.students)||0; d.perStudentCost=Number(d.perStudentCost)||0; },
+    beforeSave:d => { d.price=Number(d.price)||0; d.students=Number(d.students)||0; },
     cols:[
       {l:'קמפיין', f:t=>esc(campName(t.campaignId))},
       {l:'מסלול', f:t=>esc(t.name)},
       {l:'מחיר', f:t=>money(t.price)},
       {l:'תלמידים', f:t=>num(t.students)},
       {l:'סה"כ', f:t=>`<span class="num">${money((Number(t.price)||0)*(Number(t.students)||0))}</span>`},
-      {l:'הוצאות קבועות לתלמיד', f:t=>`<input class="inline-num" type="number" min="0" step="any" value="${esc(Number(t.perStudentCost)||0)}" data-inline="tracks" data-id="${esc(t.id)}" data-k="perStudentCost" aria-label="הוצאות קבועות לתלמיד במסלול ${esc(t.name)}">`},
-      {l:'סה"כ הוצאות מסלול', f:t=>`<span class="num">${money((Number(t.perStudentCost)||0)*(Number(t.students)||0))}</span>`}
+      {l:'הוצאות לתלמיד', f:t=>money(perStudentOf(t.campaignId))},
+      {l:'סה"כ הוצאות מסלול', f:t=>`<span class="num">${money(perStudentOf(t.campaignId)*(Number(t.students)||0))}</span>`},
+      {l:'רווח סופי למסלול', f:t=>{ const n=Number(t.students)||0; const m=(Number(t.price)||0)*n - perStudentOf(t.campaignId)*n; return `<b class="num ${m>=0?'pos':'neg'}">${money(m)}</b>`; }}
     ]
   },
   products:{
@@ -1194,7 +1182,7 @@ function viewTracks(){
   const seSub = sel
     ? `${money(seRows.reduce((a,e)=>a+(Number(e.amount)||0),0))} לכל תלמיד, ${num(studentsOf(sel.id))} תלמידים, סה"כ ${money(seTotal)}. נספר בחודש פתיחת הקמפיין.`
     : `כל הקמפיינים: סה"כ ${money(seTotal)}. בחרו קמפיין בראש העמוד כדי לראות רק את ההוצאות שלו.`;
-  return sectionFor('tracks', 'מסלולי קורס ותלמידים', `סה"כ תלמידים ${label}: ${num(total)}. את ההוצאות הקבועות לתלמיד אפשר לעדכן ישירות בטבלה.`, '', inSel, null, sel ? {campaignId:sel.id} : null)
+  return sectionFor('tracks', 'מסלולי קורס ותלמידים', `סה"כ תלמידים ${label}: ${num(total)}. ההוצאות לתלמיד באות מטבלת "הוצאות לתלמיד" שמתחת, וזהות בכל המסלולים של הקמפיין.`, '', inSel, null, sel ? {campaignId:sel.id} : null)
        + sectionFor('studentExp', 'הוצאות לתלמיד', seSub, '', e => e.scope==='perStudent' && (!sel || e.campaignId===sel.id),
            byCampaignThen((a,b) => String(a.name).localeCompare(String(b.name), 'he')), sel ? {campaignId:sel.id} : null);
 }
