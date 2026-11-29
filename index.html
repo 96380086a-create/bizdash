@@ -233,7 +233,7 @@ const MONTHS_HE = ['ינו','פבר','מרץ','אפר','מאי','יוני','יו
 const DEFAULT_CATS = ['שיווק ופרסום','תוכנה ושירותים','משרד ותפעול','משלוחים','חומרי קורס','שכר','ביטוח וחשבונאות','אחר'];
 const PAGES = {
   dashboard:'לוח בקרה', expenses:'הוצאות', income:'מכירות מוצרים', tracks:'מסלולי קורס ותלמידים',
-  campaigns:'קמפיינים', products:'מוצרים', recurring:'הוצאות קבועות', staff:'עובדים', reports:'דוחות', settings:'הגדרות וגיבוי'
+  studentexp:'הוצאות לתלמיד', campaigns:'קמפיינים', products:'מוצרים', recurring:'הוצאות קבועות', staff:'עובדים', reports:'דוחות', settings:'הגדרות וגיבוי'
 };
 
 function emptyDb(){
@@ -377,7 +377,7 @@ function applyTheme(){
   st.setProperty('--gold', T.gold);
 }
 
-const state = { page:'dashboard', campFilter:'all', trackCamp:'all', salesMonth:0, prodSort:'added', dashMonth:0, year:new Date().getFullYear(), report:{type:'year', q:1, m:new Date().getMonth()+1, campaignId:''} };
+const state = { page:'dashboard', campFilter:'all', trackCamp:'all', seCamp:'all', salesMonth:0, prodSort:'added', dashMonth:0, year:new Date().getFullYear(), report:{type:'year', q:1, m:new Date().getMonth()+1, campaignId:''} };
 
 /* ============ Helpers ============ */
 const $ = (s, el=document) => el.querySelector(s);
@@ -706,6 +706,43 @@ const SCHEMA = {
       {l:'קטגוריה', f:r=>`<span class="badge">${esc(r.category)}</span>`}
     ]
   },
+  campExp:{
+    store:'expenses', label:'הוצאת קמפיין', newLabel:'הוצאת קמפיין חדשה',
+    fields:[
+      {k:'date', l:'תאריך', t:'date', req:1, def:today},
+      {k:'name', l:'תיאור ההוצאה', t:'text', req:1},
+      {k:'amount', l:'סכום', t:'number', req:1},
+      {k:'vat', l:'כולל מע"מ (בטלו אם אין מע"מ בחשבונית)', t:'check', def:true},
+      {k:'category', l:'קטגוריה', t:'select', opts:()=>db.settings.categories.map(c=>[c,c]), def:'אחר'},
+      {k:'campaignId', l:'קמפיין', t:'ref', ref:'campaigns', req:1}
+    ],
+    beforeSave:d => { d.amount=Number(d.amount)||0; d.scope='campaign'; },
+    validate:d => !d.campaignId ? 'בחרו קמפיין' : '',
+    cols:[
+      {l:'תאריך', f:e=>fmtDate(e.date)},
+      {l:'תיאור', f:e=>esc(e.name)},
+      {l:'קטגוריה', f:e=>`<span class="badge">${esc(e.category)}</span>`},
+      {l:'סכום', f:e=>`<span class="num">${money(e.amount)}</span>`}
+    ]
+  },
+  genExp:{
+    store:'expenses', label:'הוצאה כללית', newLabel:'הוצאה כללית חדשה',
+    fields:[
+      {k:'date', l:'תאריך', t:'date', req:1, def:today},
+      {k:'name', l:'תיאור ההוצאה', t:'text', req:1},
+      {k:'amount', l:'סכום', t:'number', req:1},
+      {k:'vat', l:'כולל מע"מ (בטלו אם אין מע"מ בחשבונית)', t:'check', def:true},
+      {k:'category', l:'קטגוריה', t:'select', opts:()=>db.settings.categories.map(c=>[c,c]), def:'אחר'}
+    ],
+    beforeSave:d => { d.amount=Number(d.amount)||0; d.scope='general'; d.campaignId=null; },
+    cols:[
+      {l:'תאריך', f:e=>fmtDate(e.date)},
+      {l:'תיאור', f:e=>esc(e.name)},
+      {l:'קטגוריה', f:e=>`<span class="badge">${esc(e.category)}</span>`},
+      {l:'סכום', f:e=>`<span class="num">${money(e.amount)}</span>`},
+      {l:'מע"מ', f:e=>e.vat?'<span class="badge ok">כולל מע"מ</span>':'<span class="badge">ללא מע"מ</span>'}
+    ]
+  },
   studentExp:{
     store:'expenses', label:'הוצאה לתלמיד', newLabel:'הוצאה לתלמיד חדשה',
     fields:[
@@ -719,7 +756,6 @@ const SCHEMA = {
     validate:d => !d.campaignId ? 'בחרו קמפיין' : '',
     cols:[
       {l:'תיאור', f:e=>esc(e.name)},
-      {l:'קמפיין', f:e=>esc(campName(e.campaignId))},
       {l:'קטגוריה', f:e=>`<span class="badge">${esc(e.category)}</span>`},
       {l:'סכום לתלמיד', f:e=>money(e.amount)},
       {l:'תלמידים', f:e=>num(studentsOf(e.campaignId))},
@@ -883,7 +919,7 @@ function campCard(s){
   </div>`;
 }
 
-function sectionFor(key, title, sub, extra, filter, sorter, defaults){
+function sectionFor(key, title, sub, extra, filter, sorter, defaults, footer){
   const sc = SCHEMA[key];
   const items = [...db[coll(key)]].filter(filter||(()=>true)).sort(sorter || ((a,b) => String(b.date||b.month||b.from||'').localeCompare(String(a.date||a.month||a.from||''))));
   return `<div class="card">
@@ -897,8 +933,8 @@ function sectionFor(key, title, sub, extra, filter, sorter, defaults){
         <td class="actions">
           <button class="btn ghost sm" data-act="edit" data-key="${key}" data-id="${esc(it.id)}">עריכה</button>
           <button class="btn danger sm" data-act="del" data-key="${key}" data-id="${esc(it.id)}">מחיקה</button>
-        </td></tr>`).join('')}</tbody>
-    </table></div>` : `<div class="empty">אין עדיין רשומות. לחצו על "חדש" כדי להתחיל.</div>`}
+        </td></tr>`).join('')}${footer ? footer(sc.cols.length + 1) : ''}</tbody>
+    </table></div>` : `<div class="empty">אין עדיין רשומות. לחצו על "חדש" כדי להתחיל.</div>${footer ? `<div class="table-wrap"><table class="tbl"><tbody>${footer(2)}</tbody></table></div>` : ''}`}
   </div>`;
 }
 
@@ -1131,11 +1167,10 @@ function viewDashboard(){
 }
 
 function viewExpenses(){
-  const search = `<input type="search" data-search="expenses" placeholder="חיפוש הוצאה..." style="width:220px">`;
-  const isCamp = e => e.scope==='campaign' || e.scope==='perStudent';
-  return sectionFor('expenses', 'הוצאות קמפיין', 'הוצאות ששויכו לקמפיין, בסכום כולל או לכל תלמיד.', search, isCamp, null, {scope:'campaign'})
-       + sectionFor('recurring', 'הוצאות קבועות (חודשיות)', 'מופיעות אוטומטית בכל חודש בטווח שהוגדר. אפשר לערוך אותן גם בלשונית "הוצאות קבועות".')
-       + sectionFor('expenses', 'הוצאות כלליות', 'הוצאות חד־פעמיות שלא שויכו לקמפיין. הן מתחלקות לקמפיינים לפי מספר התלמידים.', '', e => !isCamp(e), null, {scope:'general'});
+  const search = `<input type="search" data-search="genExp" placeholder="חיפוש הוצאה..." style="width:220px">`;
+  const isGeneral = e => e.scope!=='campaign' && e.scope!=='perStudent';
+  return sectionFor('recurring', 'הוצאות קבועות (חודשיות)', 'מופיעות אוטומטית בכל חודש בטווח שהוגדר. אפשר לערוך אותן גם בלשונית "הוצאות קבועות".')
+       + sectionFor('genExp', 'הוצאות כלליות', 'הוצאות חד־פעמיות של העסק. הוצאות קמפיין נמצאות בלשונית "קמפיינים", והוצאות לתלמיד בלשונית "הוצאות לתלמיד".', search, isGeneral);
 }
 
 function viewIncome(){
@@ -1159,8 +1194,22 @@ function viewTracks(){
   const inSel = t => !sel || t.campaignId===sel.id;
   const total = db.tracks.filter(inSel).reduce((a,t)=>a+(Number(t.students)||0),0);
   const label = sel ? `בקמפיין ${esc(sel.name)}` : 'בכל הקמפיינים';
-  return sectionFor('tracks', 'מסלולי קורס ותלמידים', `סה"כ תלמידים ${label}: ${num(total)}. את ההוצאות הקבועות לתלמיד אפשר לעדכן ישירות בטבלה.`, '', inSel, null, sel ? {campaignId:sel.id} : null)
-       + sectionFor('studentExp', 'הוצאות לתלמיד', 'הסכום מוכפל במספר התלמידים בקמפיין ונספר בחודש פתיחת הקמפיין.', '', e => e.scope==='perStudent' && (!sel || e.campaignId===sel.id), (a,b) => String(campName(a.campaignId)+a.name).localeCompare(String(campName(b.campaignId)+b.name), 'he'), sel ? {campaignId:sel.id} : null);
+  return sectionFor('tracks', 'מסלולי קורס ותלמידים', `סה"כ תלמידים ${label}: ${num(total)}. את ההוצאות הקבועות לתלמיד אפשר לעדכן ישירות בטבלה.`, '', inSel, null, sel ? {campaignId:sel.id} : null);
+}
+
+const byCampaignThen = (key) => (a,b) => String(campById(b.campaignId)?.date||'').localeCompare(String(campById(a.campaignId)?.date||'')) || key(a,b);
+
+function viewStudentExp(){
+  if (state.seCamp!=='all' && !campById(state.seCamp)) state.seCamp = 'all';
+  const sel = state.seCamp==='all' ? null : campById(state.seCamp);
+  const rows = db.expenses.filter(e => e.scope==='perStudent' && (!sel || e.campaignId===sel.id));
+  const perStudent = sel ? rows.reduce((a,e)=>a+(Number(e.amount)||0),0) : 0;
+  const total = rows.reduce((a,e)=>a+(Number(e.amount)||0)*studentsOf(e.campaignId),0);
+  const sub = sel
+    ? `${esc(sel.name)}: ${money(perStudent)} לכל תלמיד, ${num(studentsOf(sel.id))} תלמידים, סה"כ ${money(total)}. נספר בחודש פתיחת הקמפיין.`
+    : `כל הקמפיינים: סה"כ ${money(total)}. בחרו קמפיין בראש העמוד כדי לראות רק את ההוצאות שלו.`;
+  return sectionFor('studentExp', 'הוצאות לתלמיד', sub, '', e => e.scope==='perStudent' && (!sel || e.campaignId===sel.id),
+    byCampaignThen((a,b) => String(a.name).localeCompare(String(b.name), 'he')), sel ? {campaignId:sel.id} : null);
 }
 
 function viewCampaigns(){
@@ -1172,18 +1221,9 @@ function viewCampaigns(){
   let detail;
   if (sel){
     const st = statOf(sel);
-    const items = campaignExpenseItems(sel);
-    const ctracks = db.tracks.filter(t => t.campaignId===sel.id);
-    const tracksGross = ctracks.reduce((a,t)=>a+(Number(t.price)||0)*(Number(t.students)||0),0);
-    const incomeRow = `<tr class="sum-row"><td colspan="3">סה"כ הכנסות ממסלולי הקורס (${num(studentsOf(sel.id))} תלמידים)</td><td><span class="num">${money(tracksGross)}</span></td></tr>`;
     detail = `<div class="card">
         <div class="card-h"><div><h2>${esc(sel.name)}</h2><div class="sub">${sel.season==='summer'?'קיץ':'חורף'} ${esc(sel.year)} · נפתח ${fmtDate(sel.date)}</div></div></div>
         ${st ? campCard(st) : '<div class="empty">אין נתונים לקמפיין זה.</div>'}
-      </div>
-      <div class="card">
-        <div class="card-h"><div><h2>פירוט הוצאות הקמפיין</h2><div class="sub">הוצאות ישירות, הוצאות לכל תלמיד והוצאות קבועות לתלמיד בכל מסלול</div></div></div>
-        <div class="table-wrap"><table class="tbl"><thead><tr><th>תאריך</th><th>תיאור</th><th>קטגוריה</th><th>סה"כ</th></tr></thead><tbody>${items.map(r => `<tr><td>${fmtDate(r.d)}</td><td>${esc(r.name)}</td><td><span class="badge">${esc(r.cat)}</span></td><td><span class="num">${money(r.net)}</span></td></tr>`).join('')
-          || '<tr><td colspan="4" class="sub">אין הוצאות לקמפיין הזה.</td></tr>'}${incomeRow}</tbody></table></div>
       </div>`;
   } else {
     const cs = all.map(statOf).filter(Boolean);
@@ -1192,7 +1232,19 @@ function viewCampaigns(){
         ${cs.length ? `<div class="grid-3">${cs.map(campCard).join('')}</div>` : '<div class="empty">אין עדיין קמפיינים.</div>'}
       </div>`;
   }
-  return detail + sectionFor('campaigns', 'קמפיינים', 'כל קמפיין מכיל מסלולי תשלום ומספר תלמידים לכל מסלול.', '', sel ? (c => c.id===sel.id) : null);
+  const inSel = e => e.scope==='campaign' && (!sel || e.campaignId===sel.id);
+  const campRows = db.expenses.filter(inSel);
+  const expTotal = campRows.reduce((a,e)=>a+(Number(e.amount)||0),0);
+  const selTracks = db.tracks.filter(t => !sel || t.campaignId===sel.id);
+  const tracksGross = selTracks.reduce((a,t)=>a+(Number(t.price)||0)*(Number(t.students)||0),0);
+  const studentsN = selTracks.reduce((a,t)=>a+(Number(t.students)||0),0);
+  const footer = n => `<tr class="sum-row"><td colspan="${n-2}">סה"כ הוצאות קמפיין</td><td><span class="num">${money(expTotal)}</span></td><td></td></tr>
+    <tr class="sum-row"><td colspan="${n-2}">סה"כ הכנסות ממסלולי הקורס (${num(studentsN)} תלמידים${sel ? '' : ', כל הקמפיינים'})</td><td><span class="num">${money(tracksGross)}</span></td><td></td></tr>`;
+  const expSub = sel ? `הוצאות של ${esc(sel.name)} שלא תלויות במספר התלמידים. הוצאות לתלמיד נמצאות בלשונית "הוצאות לתלמיד".`
+                     : 'הוצאות של כל הקמפיינים שלא תלויות במספר התלמידים. בחרו קמפיין בראש העמוד כדי לראות רק את ההוצאות שלו.';
+  return detail
+    + sectionFor('campExp', 'הוצאות קמפיין', expSub, '', inSel, byCampaignThen((a,b) => String(b.date).localeCompare(String(a.date))), sel ? {campaignId:sel.id} : null, footer)
+    + sectionFor('campaigns', 'קמפיינים', 'כל קמפיין מכיל מסלולי תשלום ומספר תלמידים לכל מסלול.', '', sel ? (c => c.id===sel.id) : null);
 }
 
 function viewProducts(){
@@ -1254,7 +1306,7 @@ function viewSettings(){
 }
 
 const VIEWS = {
-  dashboard:viewDashboard, expenses:viewExpenses, income:viewIncome, tracks:viewTracks,
+  dashboard:viewDashboard, expenses:viewExpenses, income:viewIncome, tracks:viewTracks, studentexp:viewStudentExp,
   campaigns:viewCampaigns, products:viewProducts, recurring:viewRecurring, staff:viewStaff, reports:viewReports, settings:viewSettings
 };
 
@@ -1278,6 +1330,7 @@ function render(){
   const monthPick = (id, cur) => `<label class="yearpick">חודש<select id="${id}" style="width:auto"><option value="0">כל השנה</option>${MONTH_NAMES.map((n,i)=>`<option value="${i+1}" ${cur===i+1?'selected':''}>${n}</option>`).join('')}</select></label>`;
   $('#actions').innerHTML = page==='campaigns' ? campaignPicker('campSel', state.campFilter)
     : page==='tracks' ? campaignPicker('trackSel', state.trackCamp)
+    : page==='studentexp' ? campaignPicker('seSel', state.seCamp)
     : page==='settings' ? '' : `
     ${page==='dashboard' ? monthPick('monthSel', state.dashMonth) : ''}
     ${page==='income' ? monthPick('salesMonthSel', state.salesMonth) : ''}
@@ -1389,6 +1442,7 @@ document.addEventListener('change', e => {
   if (e.target.id==='campSel'){ state.campFilter = e.target.value; render(); }
   if (e.target.id==='prodSortSel'){ state.prodSort = e.target.value; render(); }
   if (e.target.id==='trackSel'){ state.trackCamp = e.target.value; render(); }
+  if (e.target.id==='seSel'){ state.seCamp = e.target.value; render(); }
   if (e.target.id==='salesMonthSel'){ state.salesMonth = Number(e.target.value); render(); }
   if (e.target.dataset && e.target.dataset.inline){
     const t = e.target, v = Number(t.value);
