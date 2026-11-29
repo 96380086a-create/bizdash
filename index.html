@@ -198,6 +198,7 @@ select.btn-select option{background:#fff;color:var(--ink)}
 .camp-tbl td.num{white-space:nowrap}
 .camp-tbl td:first-child{min-width:64px}
 .inline-sel{width:auto;min-width:130px;padding:6px 8px;font-size:14px}
+.mini .mini-total{grid-column:1/-1}
 </style>
 </head>
 <body>
@@ -522,28 +523,25 @@ function campaignExpenseItems(c){
   const items = db.expenses.filter(e => (e.scope==='campaign'||e.scope==='perStudent') && e.campaignId===c.id).map(e => {
     const a = Number(e.amount)||0;
     const net = e.scope==='perStudent' ? expNet(a,e.vat)*studentsForExp(e) : expNet(a,e.vat);
-    return {d: e.scope==='perStudent' ? c.date : e.date, name:e.name, cat:e.category||'אחר', label:scopeLabel(e), net};
+    return {d: e.scope==='perStudent' ? c.date : e.date, name:e.name, cat:e.category||'אחר', label:scopeLabel(e), net, kind: e.scope==='perStudent' ? 'student' : 'campaign'};
   });
   return items.sort((a,b) => String(b.d).localeCompare(String(a.d)));
 }
-// Full result of one campaign. General expenses of the campaign's year are shared by student count.
-function campaignStat(c, cache){
-  const y = Number(c.year);
-  const S = (cache && cache[y]) || summary(y);
-  if (cache) cache[y] = S;
+// Result of one campaign: course income minus its own expenses (per-student + campaign).
+// General business expenses are not part of it; they appear in the dashboard.
+function campaignStat(c){
   const tracks = db.tracks.filter(t => t.campaignId===c.id);
   const st = tracks.reduce((a,t)=>a+(Number(t.students)||0),0);
   const course = tracks.reduce((a,t)=>a+revNet((Number(t.price)||0)*(Number(t.students)||0)),0);
-  const direct = campaignExpenseItems(c).reduce((a,r)=>a+r.net,0);
-  const generalNet = S.ex.filter(r=>r.scope==='general').reduce((a,r)=>a+r.net,0);
-  const yearStudents = db.campaigns.filter(x => Number(x.year)===y).reduce((a,x)=>a+studentsOf(x.id),0);
-  const alloc = (db.settings.allocation==='students' && yearStudents) ? generalNet*st/yearStudents : 0;
-  const profit = course - direct - alloc;
-  return {c, students:st, course, direct, alloc, profit, perStudent: st ? profit/st : 0};
+  const items = campaignExpenseItems(c);
+  const studentExp = items.filter(r => r.kind==='student').reduce((a,r)=>a+r.net,0);
+  const campExp = items.filter(r => r.kind==='campaign').reduce((a,r)=>a+r.net,0);
+  const direct = studentExp + campExp;
+  const profit = course - direct;
+  return {c, students:st, course, studentExp, campExp, direct, profit, perStudent: st ? profit/st : 0};
 }
 function campaignStats(y){
-  const cache = {};
-  return db.campaigns.filter(c => Number(c.year)===y).map(c => campaignStat(c, cache));
+  return db.campaigns.filter(c => Number(c.year)===y).map(c => campaignStat(c));
 }
 
 function productStats(y, onlyMonths){
@@ -858,7 +856,6 @@ function saveSettings(form){
   s.businessName = g('businessName').value.trim() || 'העסק שלי';
   s.vatRegistered = g('vatRegistered').checked;
   s.vatRate = Number(g('vatRate').value) || 0;
-  s.allocation = g('allocation').value;
   s.theme = g('theme').value;
   s.categories = g('categories').value.split('\n').map(x=>x.trim()).filter(Boolean);
   save(); render(); toast('ההגדרות נשמרו');
@@ -917,9 +914,10 @@ function campCard(s){
     </table></div>` : '<div class="sub" style="margin:10px 0">אין מסלולים</div>'}
     <div class="mini">
       <div><span>הכנסה</span><b>${money(s.course)}</b></div>
-      <div><span>הוצאות ישירות</span><b>${money(s.direct)}</b></div>
-      <div><span>הקצאה כללית</span><b>${money(s.alloc)}</b></div>
-      <div><span>רווח</span><b class="${s.profit>=0?'pos':'neg'}">${money(s.profit)}</b></div>
+      <div><span>הוצאות לתלמיד</span><b>${money(s.studentExp)}</b></div>
+      <div><span>הוצאות קמפיין</span><b>${money(s.campExp)}</b></div>
+      <div><span>סך כל ההוצאות</span><b>${money(s.direct)}</b></div>
+      <div class="mini-total"><span>רווח (הכנסה פחות סך כל ההוצאות)</span><b class="${s.profit>=0?'pos':'neg'}">${money(s.profit)}</b></div>
     </div>
   </div>`;
 }
@@ -971,14 +969,14 @@ function buildCampaignReport(){
     title: `דוח קמפיין: ${c.name}`,
     subtitle: `${c.season==='summer'?'קיץ':'חורף'} ${y}`,
     kpis: [
-      ['תלמידים', st.students, 'n'], ['הכנסה', st.course, 'm'], ['הוצאות ישירות', st.direct, 'm'],
-      ['הקצאה כללית', st.alloc, 'm'], ['רווח', st.profit, 'm'], ['רווח לתלמיד', st.perStudent, 'm']
+      ['תלמידים', st.students, 'n'], ['הכנסה', st.course, 'm'], ['הוצאות לתלמיד', st.studentExp, 'm'],
+      ['הוצאות קמפיין', st.campExp, 'm'], ['סך כל ההוצאות', st.direct, 'm'], ['רווח', st.profit, 'm'], ['רווח לתלמיד', st.perStudent, 'm']
     ],
     sections: [
       {title:'מסלולים', headers:['מסלול','מחיר','תלמידים','הכנסה'], types:['t','m','n','m'],
        rows: tracks.map(t => [t.name, Number(t.price)||0, Number(t.students)||0, revNet((Number(t.price)||0)*(Number(t.students)||0))])},
-      {title:'הוצאות ישירות לקמפיין', headers:['תאריך','תיאור','קטגוריה','סכום'], types:['t','t','t','m'],
-       rows: direct.map(r => [fmtDate(r.d), r.name, r.cat, r.net])}
+      {title:'הוצאות הקמפיין', headers:['תאריך','תיאור','סוג','קטגוריה','סכום'], types:['t','t','t','t','m'],
+       rows: direct.map(r => [fmtDate(r.d), r.name, r.kind==='student' ? 'הוצאה לתלמיד' : 'הוצאת קמפיין', r.cat, r.net])}
     ]
   };
 }
@@ -1209,8 +1207,7 @@ function viewCampaigns(){
   const all = [...db.campaigns].sort((a,b) => String(b.date).localeCompare(String(a.date)));
   if (state.campFilter!=='all' && !all.some(c => c.id===state.campFilter)) state.campFilter = 'all';
   const sel = state.campFilter==='all' ? null : all.find(c => c.id===state.campFilter);
-  const cache = {};
-  const statOf = c => campaignStat(c, cache);
+  const statOf = c => campaignStat(c);
   let detail;
   if (sel){
     const st = statOf(sel);
@@ -1274,12 +1271,6 @@ function viewSettings(){
         <label>שם העסק<input name="businessName" value="${esc(s.businessName)}"></label>
         <label>שיעור מע"מ (%) לחישוב הרווח בהפחתת מע"מ<input name="vatRate" type="number" min="0" step="any" value="${esc(s.vatRate)}"></label>
         <label>ערכת צבעים<select name="theme">${Object.entries(THEMES).map(([k,t]) => `<option value="${k}" ${s.theme===k?'selected':''}>${t.name}</option>`).join('')}</select></label>
-        <label>שיוך הוצאות כלליות לקמפיינים
-          <select name="allocation">
-            <option value="students" ${s.allocation==='students'?'selected':''}>לפי מספר תלמידים</option>
-            <option value="none" ${s.allocation!=='students'?'selected':''}>לא לשייך (נשאר בהוצאות העסק)</option>
-          </select>
-        </label>
         <label class="check"><input type="checkbox" name="vatRegistered" ${s.vatRegistered?'checked':''}> העסק מקבל החזר מע"מ על הוצאות (עוסק מורשה). משמש רק לחישוב הרווח בהפחתת מע"מ: כל הסכומים באתר מוצגים כולל מע"מ</label>
       </div>
       <label style="margin-top:18px">קטגוריות הוצאה (שורה לכל קטגוריה)
