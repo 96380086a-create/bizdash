@@ -187,6 +187,9 @@ select.btn-select:focus{outline:none;box-shadow:0 0 0 3px rgba(14,159,140,.3)}
 select.btn-select option{background:#fff;color:var(--ink)}
 .bar-fc{fill:var(--rose);fill-opacity:.22;stroke:var(--rose);stroke-dasharray:3 2;stroke-width:1}
 .legend i.fc-dot{background:rgba(226,85,59,.22);outline:1px dashed var(--rose);outline-offset:-1px}
+.kpi .val2{font-size:12px;color:var(--muted);margin-top:-2px}
+.kpi .val-ex{display:flex;justify-content:space-between;align-items:baseline;gap:8px;margin:8px 0 6px;padding-top:8px;border-top:1px dashed var(--line);font-size:13px;color:var(--muted)}
+.kpi .val-ex b{font-size:18px}
 </style>
 </head>
 <body>
@@ -385,9 +388,10 @@ const pct = (a,b) => b ? ((a/b)*100).toFixed(1)+'%' : '—';
 const esc = s => String(s??'').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const rate = () => (Number(db.settings.vatRate)||0)/100;
 // Sales prices: entered including VAT; optionally stripped out.
-const revNet = g => (db.settings.stripVat && db.settings.vatRegistered) ? g/(1+rate()) : g;
+const revNet = g => g;   // all amounts are kept and calculated including VAT
 // Expenses: per-line VAT flag; only recoverable for a registered business.
-const expNet = (a, vat) => (db.settings.vatRegistered && vat) ? a/(1+rate()) : a;
+const expNet = (a, vat) => a;
+const exVat = g => g/(1+rate());   // used only for the dashboard profit after VAT
 const yearOf = d => Number(String(d||'').slice(0,4));
 const ymOf = d => String(d||'').slice(0,7);
 const monthIdx = d => Number(String(d).slice(5,7)) - 1;
@@ -413,19 +417,20 @@ function toast(msg){
 /* ============ Calculation engine (everything derives from the same records) ============ */
 function expenseRows(y){
   const rows = [];
-  db.expenses.forEach(e => {
+  db.expenses.forEach(src => {
+    const e = src.scope==='perStudent' ? {...src, date: campById(src.campaignId)?.date || src.date} : src;
     if (yearOf(e.date) !== y) return;
     const amt = Number(e.amount)||0;
     const cat = e.category || 'אחר';
     if (e.scope === 'perStudent'){
       const n = studentsOf(e.campaignId);
       rows.push({d:e.date, ym:ymOf(e.date), name:`${e.name} (לכל תלמיד × ${num(n)})`, cat,
-                 gross:amt*n, net:expNet(amt,e.vat)*n, scope:'campaign', campaignId:e.campaignId});
+                 gross:amt*n, net:expNet(amt,e.vat)*n, scope:'campaign', campaignId:e.campaignId, vat:!!e.vat});
       return;
     }
     const isCamp = e.scope === 'campaign';
     rows.push({d:e.date, ym:ymOf(e.date), name:e.name, cat, gross:amt, net:expNet(amt,e.vat),
-               scope: isCamp ? 'campaign' : 'general', campaignId: isCamp ? e.campaignId : null});
+               scope: isCamp ? 'campaign' : 'general', campaignId: isCamp ? e.campaignId : null, vat:!!e.vat});
   });
   db.campaigns.forEach(c => {
     if (Number(c.year)!==y) return;
@@ -433,7 +438,7 @@ function expenseRows(y){
     db.tracks.filter(t => t.campaignId===c.id && Number(t.perStudentCost)).forEach(t => {
       const n = Number(t.students)||0, amt = Number(t.perStudentCost)||0;
       rows.push({d, ym:ymOf(d), name:`הוצאה לתלמיד במסלול ${t.name} (× ${num(n)})`, cat:'הוצאות מסלול',
-                 gross:amt*n, net:expNet(amt,true)*n, scope:'campaign', campaignId:c.id});
+                 gross:amt*n, net:expNet(amt,true)*n, scope:'campaign', campaignId:c.id, vat:true});
     });
   });
   db.recurring.forEach(r => {
@@ -442,7 +447,7 @@ function expenseRows(y){
       if (ym < (r.from||'0000-00')) continue;
       if (r.to && ym > r.to) continue;
       const amt = Number(r.amount)||0;
-      rows.push({d:`${ym}-01`, ym, name:r.name, cat:r.category||'אחר', gross:amt, net:expNet(amt,r.vat), scope:'general', campaignId:null, forecast: ym > thisMonth()});
+      rows.push({d:`${ym}-01`, ym, name:r.name, cat:r.category||'אחר', gross:amt, net:expNet(amt,r.vat), scope:'general', campaignId:null, forecast: ym > thisMonth(), vat:!!r.vat});
     }
   });
   db.annual.forEach(a => {
@@ -450,19 +455,19 @@ function expenseRows(y){
     const monthly = (Number(a.amount)||0)/12;
     for (let m=1; m<=12; m++){
       const ym = `${y}-${pad(m)}`;
-      rows.push({d:`${ym}-01`, ym, name:a.name, cat:a.category||'אחר', gross:monthly, net:expNet(monthly,a.vat), scope:'general', campaignId:null, forecast: ym > thisMonth()});
+      rows.push({d:`${ym}-01`, ym, name:a.name, cat:a.category||'אחר', gross:monthly, net:expNet(monthly,a.vat), scope:'general', campaignId:null, forecast: ym > thisMonth(), vat:!!a.vat});
     }
   });
   db.worklog.forEach(w => {
     if (yearOf(w.month)!==y) return;
     const emp = empById(w.employeeId);
     const cost = (Number(w.hours)||0)*(Number(emp?.rate)||0);
-    rows.push({d:`${w.month}-01`, ym:w.month, name:`שכר: ${emp?.name||'עובד'}`, cat:'שכר', gross:cost, net:cost, scope:'general', campaignId:null});
+    rows.push({d:`${w.month}-01`, ym:w.month, name:`שכר: ${emp?.name||'עובד'}`, cat:'שכר', gross:cost, net:cost, scope:'general', campaignId:null, vat:false});
   });
   db.sales.forEach(s => {
     if (yearOf(s.date)!==y) return;
     const cost = (Number(s.qty)||0)*prodUnitCost(prodById(s.productId));
-    rows.push({d:s.date, ym:ymOf(s.date), name:`עלות מכר: ${prodName(s.productId)}`, cat:'עלות מכר', gross:cost, net:cost, scope:'product', campaignId:null});
+    rows.push({d:s.date, ym:ymOf(s.date), name:`עלות מכר: ${prodName(s.productId)}`, cat:'עלות מכר', gross:cost, net:cost, scope:'product', campaignId:null, vat:true});
   });
   return rows;
 }
@@ -503,7 +508,9 @@ function summary(y, onlyMonths){
   });
   const students = rv.filter(r => r.scope==='course').reduce((a,r)=>a+(r.students||0),0);
   const unitsSold = db.sales.filter(s => yearOf(s.date)===y && inM(ymOf(s.date))).reduce((a,s)=>a+(Number(s.qty)||0),0);
-  return {ex, fc, rv, income, expense, forecast, profit:income-expense, months, cats, students, unitsSold};
+  const incomeEx = rv.reduce((a,r)=>a+exVat(r.gross),0);
+  const expenseEx = ex.reduce((a,r)=>a+((db.settings.vatRegistered && r.vat) ? exVat(r.gross) : r.gross),0);
+  return {ex, fc, rv, income, expense, forecast, profit:income-expense, profitEx:incomeEx-expenseEx, months, cats, students, unitsSold};
 }
 
 // Every expense of a campaign, whatever its date: direct, per-student and per-track costs.
@@ -511,7 +518,7 @@ function campaignExpenseItems(c){
   const items = db.expenses.filter(e => (e.scope==='campaign'||e.scope==='perStudent') && e.campaignId===c.id).map(e => {
     const a = Number(e.amount)||0;
     const net = e.scope==='perStudent' ? expNet(a,e.vat)*studentsOf(c.id) : expNet(a,e.vat);
-    return {d:e.date, name:e.name, cat:e.category||'אחר', label:scopeLabel(e), net};
+    return {d: e.scope==='perStudent' ? c.date : e.date, name:e.name, cat:e.category||'אחר', label:scopeLabel(e), net};
   });
   db.tracks.filter(t => t.campaignId===c.id && Number(t.perStudentCost)).forEach(t => {
     const n = Number(t.students)||0, a = Number(t.perStudentCost)||0;
@@ -579,7 +586,7 @@ const SCHEMA = {
     fields:[
       {k:'campaignId', l:'קמפיין', t:'ref', ref:'campaigns', req:1},
       {k:'name', l:'שם המסלול', t:'text', req:1, ph:'למשל: ללא ליווי'},
-      {k:'price', l:'מחיר המסלול (כולל מע"מ)', t:'number', req:1},
+      {k:'price', l:'מחיר המסלול', t:'number', req:1},
       {k:'students', l:'מספר תלמידים במסלול', t:'number', req:1, def:0},
       {k:'perStudentCost', l:'הוצאות קבועות לתלמיד במסלול', t:'number', def:0}
     ],
@@ -589,7 +596,7 @@ const SCHEMA = {
       {l:'מסלול', f:t=>esc(t.name)},
       {l:'מחיר', f:t=>money(t.price)},
       {l:'תלמידים', f:t=>num(t.students)},
-      {l:'סה"כ (כולל מע"מ)', f:t=>`<span class="num">${money((Number(t.price)||0)*(Number(t.students)||0))}</span>`},
+      {l:'סה"כ', f:t=>`<span class="num">${money((Number(t.price)||0)*(Number(t.students)||0))}</span>`},
       {l:'הוצאות קבועות לתלמיד', f:t=>`<input class="inline-num" type="number" min="0" step="any" value="${esc(Number(t.perStudentCost)||0)}" data-inline="tracks" data-id="${esc(t.id)}" data-k="perStudentCost" aria-label="הוצאות קבועות לתלמיד במסלול ${esc(t.name)}">`},
       {l:'סה"כ הוצאות מסלול', f:t=>`<span class="num">${money((Number(t.perStudentCost)||0)*(Number(t.students)||0))}</span>`}
     ]
@@ -598,9 +605,9 @@ const SCHEMA = {
     label:'מוצר', newLabel:'מוצר חדש',
     fields:[
       {k:'name', l:'שם המוצר', t:'text', req:1},
-      {k:'price', l:'מחיר לקוח (כולל מע"מ)', t:'number', req:1},
-      {k:'unitCost', l:'עלות ליחידה מהיצרן (כולל מע"מ)', t:'number', req:1},
-      {k:'extraCost', l:'משלוח ואריזה ליחידה (כולל מע"מ)', t:'number', def:0}
+      {k:'price', l:'מחיר לקוח', t:'number', req:1},
+      {k:'unitCost', l:'עלות ליחידה מהיצרן', t:'number', req:1},
+      {k:'extraCost', l:'משלוח ואריזה ליחידה', t:'number', def:0}
     ],
     beforeSave:d => { d.price=Number(d.price)||0; d.unitCost=Number(d.unitCost)||0; d.extraCost=Number(d.extraCost)||0; },
     cols:[
@@ -657,7 +664,7 @@ const SCHEMA = {
       {l:'קטגוריה', f:e=>`<span class="badge">${esc(e.category)}</span>`},
       {l:'שיוך', f:e=>esc(scopeLabel(e))},
       {l:'סכום', f:e=>`<span class="num">${money(e.amount)}</span>`},
-      {l:'נטו (סה"כ)', f:e=>{ const a=Number(e.amount)||0; const n=e.scope==='perStudent' ? expNet(a,e.vat)*studentsOf(e.campaignId) : expNet(a,e.vat); return `<span class="num">${money(n)}</span>`; }},
+      {l:'סה"כ', f:e=>{ const a=Number(e.amount)||0; const n=e.scope==='perStudent' ? expNet(a,e.vat)*studentsOf(e.campaignId) : expNet(a,e.vat); return `<span class="num">${money(n)}</span>`; }},
       {l:'מע"מ', f:e=>e.vat?'<span class="badge ok">כולל מע"מ</span>':'<span class="badge">ללא מע"מ</span>'}
     ]
   },
@@ -699,11 +706,31 @@ const SCHEMA = {
       {l:'קטגוריה', f:r=>`<span class="badge">${esc(r.category)}</span>`}
     ]
   },
+  studentExp:{
+    store:'expenses', label:'הוצאה לתלמיד', newLabel:'הוצאה לתלמיד חדשה',
+    fields:[
+      {k:'name', l:'תיאור ההוצאה', t:'text', req:1},
+      {k:'amount', l:'סכום לתלמיד', t:'number', req:1},
+      {k:'vat', l:'כולל מע"מ (בטלו אם אין מע"מ בחשבונית)', t:'check', def:true},
+      {k:'category', l:'קטגוריה', t:'select', opts:()=>db.settings.categories.map(c=>[c,c]), def:'אחר'},
+      {k:'campaignId', l:'קמפיין', t:'ref', ref:'campaigns', req:1}
+    ],
+    beforeSave:d => { d.amount=Number(d.amount)||0; d.scope='perStudent'; d.date = campById(d.campaignId)?.date || today(); },
+    validate:d => !d.campaignId ? 'בחרו קמפיין' : '',
+    cols:[
+      {l:'תיאור', f:e=>esc(e.name)},
+      {l:'קמפיין', f:e=>esc(campName(e.campaignId))},
+      {l:'קטגוריה', f:e=>`<span class="badge">${esc(e.category)}</span>`},
+      {l:'סכום לתלמיד', f:e=>money(e.amount)},
+      {l:'תלמידים', f:e=>num(studentsOf(e.campaignId))},
+      {l:'סה"כ', f:e=>`<span class="num">${money((Number(e.amount)||0)*studentsOf(e.campaignId))}</span>`}
+    ]
+  },
   employees:{
     label:'עובד', newLabel:'עובד חדש',
     fields:[
       {k:'name', l:'שם העובד', t:'text', req:1},
-      {k:'rate', l:'תעריף לשעה (ללא מע"מ)', t:'number', req:1}
+      {k:'rate', l:'תעריף לשעה', t:'number', req:1}
     ],
     beforeSave:d => { d.rate=Number(d.rate)||0; },
     cols:[
@@ -729,6 +756,7 @@ const SCHEMA = {
 };
 
 /* ============ Form rendering & submission ============ */
+const coll = key => (SCHEMA[key] && SCHEMA[key].store) || key;
 function optsOf(f){ return typeof f.opts==='function' ? f.opts() : (f.opts||[]); }
 
 function fieldHtml(f, item, defaults){
@@ -748,7 +776,7 @@ function fieldHtml(f, item, defaults){
 
 function openModal(key, id, defaults){
   const sc = SCHEMA[key];
-  const item = id ? db[key].find(x=>x.id===id) : null;
+  const item = id ? db[coll(key)].find(x=>x.id===id) : null;
   $('#modalRoot').innerHTML = `
     <div class="overlay" data-overlay>
       <form class="modal" data-form="${key}" data-id="${esc(id||'')}">
@@ -777,10 +805,11 @@ function submitItem(form){
   if (key==='recurring' && data.to && data.to < data.from) return toast('חודש הסיום לפני חודש ההתחלה');
   const problem = sc.validate && sc.validate(data);
   if (problem) return toast(problem);
+  const c = coll(key);
   if (id){
-    db[key] = db[key].map(x => x.id===id ? {...x, ...data} : x);
+    db[c] = db[c].map(x => x.id===id ? {...x, ...data} : x);
   } else {
-    db[key].push({id:uid(), ...data});
+    db[c].push({id:uid(), ...data});
   }
   save(); closeModal(); render(); toast('נשמר בהצלחה');
 }
@@ -790,7 +819,6 @@ function saveSettings(form){
   const s = db.settings;
   s.businessName = g('businessName').value.trim() || 'העסק שלי';
   s.vatRegistered = g('vatRegistered').checked;
-  s.stripVat = g('stripVat').checked;
   s.vatRate = Number(g('vatRate').value) || 0;
   s.allocation = g('allocation').value;
   s.theme = g('theme').value;
@@ -846,7 +874,7 @@ function campCard(s){
     <div class="sub" style="margin-top:6px">${num(s.students)} תלמידים</div>
     <ul class="tracks">${tracks.map(t=>`<li><span>${esc(t.name)} · ${num(t.students)} תלמידים</span><b>${money(t.price)}</b></li>`).join('') || '<li><span>אין מסלולים</span></li>'}</ul>
     <div class="mini">
-      <div><span>הכנסה נטו</span><b>${money(s.course)}</b></div>
+      <div><span>הכנסה</span><b>${money(s.course)}</b></div>
       <div><span>הוצאות ישירות</span><b>${money(s.direct)}</b></div>
       <div><span>הקצאה כללית</span><b>${money(s.alloc)}</b></div>
       <div><span>רווח</span><b class="${s.profit>=0?'pos':'neg'}">${money(s.profit)}</b></div>
@@ -857,7 +885,7 @@ function campCard(s){
 
 function sectionFor(key, title, sub, extra, filter, sorter, defaults){
   const sc = SCHEMA[key];
-  const items = [...db[key]].filter(filter||(()=>true)).sort(sorter || ((a,b) => String(b.date||b.month||b.from||'').localeCompare(String(a.date||a.month||a.from||''))));
+  const items = [...db[coll(key)]].filter(filter||(()=>true)).sort(sorter || ((a,b) => String(b.date||b.month||b.from||'').localeCompare(String(a.date||a.month||a.from||''))));
   return `<div class="card">
     <div class="card-h">
       <div><h2>${esc(title)}</h2><div class="sub">${sub||''}</div></div>
@@ -902,13 +930,13 @@ function buildCampaignReport(){
     title: `דוח קמפיין: ${c.name}`,
     subtitle: `${c.season==='summer'?'קיץ':'חורף'} ${y}`,
     kpis: [
-      ['תלמידים', st.students, 'n'], ['הכנסה נטו', st.course, 'm'], ['הוצאות ישירות', st.direct, 'm'],
+      ['תלמידים', st.students, 'n'], ['הכנסה', st.course, 'm'], ['הוצאות ישירות', st.direct, 'm'],
       ['הקצאה כללית', st.alloc, 'm'], ['רווח', st.profit, 'm'], ['רווח לתלמיד', st.perStudent, 'm']
     ],
     sections: [
-      {title:'מסלולים', headers:['מסלול','מחיר (כולל מע"מ)','תלמידים','הכנסה נטו'], types:['t','m','n','m'],
+      {title:'מסלולים', headers:['מסלול','מחיר','תלמידים','הכנסה'], types:['t','m','n','m'],
        rows: tracks.map(t => [t.name, Number(t.price)||0, Number(t.students)||0, revNet((Number(t.price)||0)*(Number(t.students)||0))])},
-      {title:'הוצאות ישירות לקמפיין', headers:['תאריך','תיאור','קטגוריה','נטו'], types:['t','t','t','m'],
+      {title:'הוצאות ישירות לקמפיין', headers:['תאריך','תיאור','קטגוריה','סכום'], types:['t','t','t','m'],
        rows: direct.map(r => [fmtDate(r.d), r.name, r.cat, r.net])}
     ]
   };
@@ -947,13 +975,13 @@ function buildPeriodReport(){
   return {
     title, subtitle: `${R.type==='month'?'':'תקופה: '}${months.map(m=>MONTH_NAMES[m-1]).join(' – ')} ${y}`,
     kpis: [
-      ['הכנסות נטו', income, 'm'], ['הוצאות נטו', expense, 'm'], ['רווח נקי', income-expense, 'm'], ['תלמידים', students, 'n'],
+      ['הכנסות', income, 'm'], ['הוצאות', expense, 'm'], ['רווח נקי', income-expense, 'm'], ['תלמידים', students, 'n'],
       ...(fcTotal ? [['תחזית הוצאות קבועות (חודשים שעוד לא הגיעו)', fcTotal, 'm']] : [])
     ],
     sections: [
-      {title:'פירוט חודשי', headers:['חודש','הכנסות נטו','הוצאות נטו','רווח', ...(fcTotal ? ['תחזית הוצאות'] : [])], types:['t','m','m','m','m'], rows: monthly},
-      {title:'הוצאות לפי קטגוריה', headers:['קטגוריה','סכום נטו','אחוז מההוצאות'], types:['t','m','p'], rows: catRows},
-      {title:'הכנסות לפי מקור', headers:['מקור','הכנסה נטו'], types:['t','m'], rows: srcRows}
+      {title:'פירוט חודשי', headers:['חודש','הכנסות','הוצאות','רווח', ...(fcTotal ? ['תחזית הוצאות'] : [])], types:['t','m','m','m','m'], rows: monthly},
+      {title:'הוצאות לפי קטגוריה', headers:['קטגוריה','סכום','אחוז מההוצאות'], types:['t','m','p'], rows: catRows},
+      {title:'הכנסות לפי מקור', headers:['מקור','הכנסה'], types:['t','m'], rows: srcRows}
     ]
   };
 }
@@ -1038,16 +1066,22 @@ function viewDashboard(){
 
   return `
     <div class="kpis">
-      ${kpi('הכנסות נטו', money(S.income), 'var(--teal)', `${num(S.unitsSold)} יחידות מוצר נמכרו`)}
-      ${kpi('הוצאות נטו', money(S.expense), 'var(--rose)', `${num(db.expenses.filter(e => yearOf(e.date)===y && (!onlyMonths || onlyMonths.includes(Number(String(e.date).slice(5,7))))).length)} הוצאות שהוזנו בתקופה${fcText}`)}
-      ${kpi('רווח נקי', money(S.profit), S.profit>=0?'var(--teal)':'var(--rose)', `שולי רווח ${pct(S.profit,S.income)}${S.forecast ? ` · צפוי אחרי התחזית: ${money(S.profit - S.forecast)}` : ''}`)}
+      ${kpi('הכנסות', money(S.income), 'var(--teal)', `${num(S.unitsSold)} יחידות מוצר נמכרו`)}
+      ${kpi('הוצאות', money(S.expense), 'var(--rose)', `${num(db.expenses.filter(e => yearOf(e.date)===y && (!onlyMonths || onlyMonths.includes(Number(String(e.date).slice(5,7))))).length)} הוצאות שהוזנו בתקופה${fcText}`)}
+      <div class="kpi" style="--c:${S.profit>=0?'var(--teal)':'var(--rose)'}">
+        <div class="label">רווח נקי</div>
+        <div class="val">${money(S.profit)}</div>
+        <div class="val2">כולל מע"מ</div>
+        <div class="val-ex"><span>בהפחתת מע"מ</span><b class="${S.profitEx>=0?'pos':'neg'}">${money(S.profitEx)}</b></div>
+        <div class="hint">שולי רווח ${pct(S.profit,S.income)}${S.forecast ? ` · צפוי אחרי התחזית: ${money(S.profit - S.forecast)}` : ''}</div>
+      </div>
       ${kpi('תלמידים', num(S.students), 'var(--amber)', `הכנסה ממוצעת מקורס לתלמיד ${money(avg)}`)}
     </div>
 
     <div class="grid-2">
       <div class="card">
         <div class="card-h"><h2>הכנסות מול הוצאות לפי חודש</h2></div>
-        <div class="legend" style="margin-bottom:8px"><span><i style="background:var(--teal)"></i>הכנסות נטו</span><span><i style="background:var(--rose)"></i>הוצאות נטו</span>${SA.forecast ? '<span><i class="fc-dot"></i>תחזית הוצאות קבועות</span>' : ''}</div>
+        <div class="legend" style="margin-bottom:8px"><span><i style="background:var(--teal)"></i>הכנסות</span><span><i style="background:var(--rose)"></i>הוצאות</span>${SA.forecast ? '<span><i class="fc-dot"></i>תחזית הוצאות קבועות</span>' : ''}</div>
         ${monthlyChart(SA.months)}
         <div class="chart-info" id="chartInfo">לחצו על עמודה, או העבירו עליה את העכבר, כדי לראות את הסכום המדויק</div>
       </div>
@@ -1071,7 +1105,7 @@ function viewDashboard(){
       <div class="card">
         <div class="card-h"><h2>רווחיות מוצרים</h2></div>
         <div class="table-wrap"><table class="tbl">
-          <thead><tr><th>מוצר</th><th>יחידות</th><th>הכנסה (כולל מע"מ)</th><th>עלות</th><th>רווח</th></tr></thead>
+          <thead><tr><th>מוצר</th><th>יחידות</th><th>הכנסה</th><th>עלות</th><th>רווח</th></tr></thead>
           <tbody>${prod.map(r => `<tr>
             <td>${esc(r.p.name)}</td>
             <td class="num">${num(r.units)}</td>
@@ -1084,7 +1118,7 @@ function viewDashboard(){
       <div class="card">
         <div class="card-h"><h2>פעילות אחרונה</h2></div>
         <div class="table-wrap"><table class="tbl">
-          <thead><tr><th>תאריך</th><th>תיאור</th><th>סוג</th><th>נטו</th></tr></thead>
+          <thead><tr><th>תאריך</th><th>תיאור</th><th>סוג</th><th>סכום</th></tr></thead>
           <tbody>${recent.map(r => `<tr>
             <td>${fmtDate(r.d)}</td>
             <td>${esc(r.name)}</td>
@@ -1126,7 +1160,7 @@ function viewTracks(){
   const total = db.tracks.filter(inSel).reduce((a,t)=>a+(Number(t.students)||0),0);
   const label = sel ? `בקמפיין ${esc(sel.name)}` : 'בכל הקמפיינים';
   return sectionFor('tracks', 'מסלולי קורס ותלמידים', `סה"כ תלמידים ${label}: ${num(total)}. את ההוצאות הקבועות לתלמיד אפשר לעדכן ישירות בטבלה.`, '', inSel, null, sel ? {campaignId:sel.id} : null)
-       + sectionFor('expenses', 'הוצאות לתלמיד', 'הוצאות בשיוך "לכל תלמיד": הסכום מוכפל במספר התלמידים בקמפיין.', '', e => e.scope==='perStudent' && (!sel || e.campaignId===sel.id), null, sel ? {scope:'perStudent', campaignId:sel.id} : {scope:'perStudent'});
+       + sectionFor('studentExp', 'הוצאות לתלמיד', 'הסכום מוכפל במספר התלמידים בקמפיין ונספר בחודש פתיחת הקמפיין.', '', e => e.scope==='perStudent' && (!sel || e.campaignId===sel.id), (a,b) => String(campName(a.campaignId)+a.name).localeCompare(String(campName(b.campaignId)+b.name), 'he'), sel ? {campaignId:sel.id} : null);
 }
 
 function viewCampaigns(){
@@ -1141,15 +1175,15 @@ function viewCampaigns(){
     const items = campaignExpenseItems(sel);
     const ctracks = db.tracks.filter(t => t.campaignId===sel.id);
     const tracksGross = ctracks.reduce((a,t)=>a+(Number(t.price)||0)*(Number(t.students)||0),0);
-    const incomeRow = `<tr class="sum-row"><td colspan="4">סה"כ הכנסות ממסלולי הקורס (${num(studentsOf(sel.id))} תלמידים, כולל מע"מ)</td><td><span class="num">${money(tracksGross)}</span></td></tr>`;
+    const incomeRow = `<tr class="sum-row"><td colspan="3">סה"כ הכנסות ממסלולי הקורס (${num(studentsOf(sel.id))} תלמידים)</td><td><span class="num">${money(tracksGross)}</span></td></tr>`;
     detail = `<div class="card">
         <div class="card-h"><div><h2>${esc(sel.name)}</h2><div class="sub">${sel.season==='summer'?'קיץ':'חורף'} ${esc(sel.year)} · נפתח ${fmtDate(sel.date)}</div></div></div>
         ${st ? campCard(st) : '<div class="empty">אין נתונים לקמפיין זה.</div>'}
       </div>
       <div class="card">
         <div class="card-h"><div><h2>פירוט הוצאות הקמפיין</h2><div class="sub">הוצאות ישירות, הוצאות לכל תלמיד והוצאות קבועות לתלמיד בכל מסלול</div></div></div>
-        <div class="table-wrap"><table class="tbl"><thead><tr><th>תאריך</th><th>תיאור</th><th>קטגוריה</th><th>שיוך</th><th>נטו (סה"כ)</th></tr></thead><tbody>${items.map(r => `<tr><td>${fmtDate(r.d)}</td><td>${esc(r.name)}</td><td><span class="badge">${esc(r.cat)}</span></td><td>${esc(r.label)}</td><td><span class="num">${money(r.net)}</span></td></tr>`).join('')
-          || '<tr><td colspan="5" class="sub">אין הוצאות ששויכו לקמפיין הזה.</td></tr>'}${incomeRow}</tbody></table></div>
+        <div class="table-wrap"><table class="tbl"><thead><tr><th>תאריך</th><th>תיאור</th><th>קטגוריה</th><th>סה"כ</th></tr></thead><tbody>${items.map(r => `<tr><td>${fmtDate(r.d)}</td><td>${esc(r.name)}</td><td><span class="badge">${esc(r.cat)}</span></td><td><span class="num">${money(r.net)}</span></td></tr>`).join('')
+          || '<tr><td colspan="4" class="sub">אין הוצאות לקמפיין הזה.</td></tr>'}${incomeRow}</tbody></table></div>
       </div>`;
   } else {
     const cs = all.map(statOf).filter(Boolean);
@@ -1167,7 +1201,7 @@ function viewProducts(){
     <option value="az" ${state.prodSort==='az'?'selected':''}>לפי א–ב</option>
   </select>`;
   const sorter = state.prodSort==='az' ? (a,b) => String(a.name).localeCompare(String(b.name), 'he') : () => 0;
-  return sectionFor('products', 'מוצרים (תוספי תזונה)', 'כל הסכומים כוללים מע"מ. רווח ליחידה = מחיר לקוח פחות עלות ליחידה ומשלוח ואריזה.', picker, null, sorter);
+  return sectionFor('products', 'מוצרים (תוספי תזונה)', 'רווח ליחידה = מחיר לקוח פחות עלות ליחידה ומשלוח ואריזה.', picker, null, sorter);
 }
 
 function viewRecurring(){
@@ -1190,7 +1224,7 @@ function viewSettings(){
       </div>
       <div class="form-grid">
         <label>שם העסק<input name="businessName" value="${esc(s.businessName)}"></label>
-        <label>שיעור מע"מ (%)<input name="vatRate" type="number" min="0" step="any" value="${esc(s.vatRate)}"></label>
+        <label>שיעור מע"מ (%) לחישוב הרווח בהפחתת מע"מ<input name="vatRate" type="number" min="0" step="any" value="${esc(s.vatRate)}"></label>
         <label>ערכת צבעים<select name="theme">${Object.entries(THEMES).map(([k,t]) => `<option value="${k}" ${s.theme===k?'selected':''}>${t.name}</option>`).join('')}</select></label>
         <label>שיוך הוצאות כלליות לקמפיינים
           <select name="allocation">
@@ -1198,8 +1232,7 @@ function viewSettings(){
             <option value="none" ${s.allocation!=='students'?'selected':''}>לא לשייך (נשאר בהוצאות העסק)</option>
           </select>
         </label>
-        <label class="check"><input type="checkbox" name="stripVat" ${s.stripVat?'checked':''}> להסיר מע"מ ממחירי הקורסים (המחירים שאני מזין כוללים מע"מ; רלוונטי לעוסק מורשה בלבד). מוצרים מחושבים תמיד כולל מע"מ</label>
-        <label class="check"><input type="checkbox" name="vatRegistered" ${s.vatRegistered?'checked':''}> העסק מקבל החזר מע"מ על הוצאות (עוסק מורשה)</label>
+        <label class="check"><input type="checkbox" name="vatRegistered" ${s.vatRegistered?'checked':''}> העסק מקבל החזר מע"מ על הוצאות (עוסק מורשה). משמש רק לחישוב הרווח בהפחתת מע"מ: כל הסכומים באתר מוצגים כולל מע"מ</label>
       </div>
       <label style="margin-top:18px">קטגוריות הוצאה (שורה לכל קטגוריה)
         <textarea name="categories" rows="7">${esc(s.categories.join('\n'))}</textarea>
@@ -1317,7 +1350,7 @@ document.addEventListener('click', e => {
       if (key==='products' && db.sales.some(x => x.productId===id)) return toast('אי אפשר למחוק מוצר שיש לו מכירות');
       if (key==='employees' && db.worklog.some(x => x.employeeId===id)) return toast('אי אפשר למחוק עובד שיש לו שעות רשומות');
       if (!confirm('למחוק את הרשומה? פעולה זו אינה הפיכה.')) return;
-      db[key] = db[key].filter(x => x.id!==id);
+      db[coll(key)] = db[coll(key)].filter(x => x.id!==id);
     }
     save(); render(); toast('נמחק בהצלחה');
     return;
@@ -1378,7 +1411,7 @@ const moneyExact = n => new Intl.NumberFormat('he-IL',{style:'currency',currency
 function showBarInfo(el){
   const info = document.getElementById('chartInfo'); if (!info) return;
   const inc = Number(el.dataset.inc)||0, exp = Number(el.dataset.exp)||0, fc = Number(el.dataset.fc)||0;
-  info.innerHTML = `<b>${esc(el.dataset.label)}</b> · הכנסות נטו: <span class="pos">${moneyExact(inc)}</span> · הוצאות נטו: <span class="neg">${moneyExact(exp)}</span> · רווח: <b class="${inc-exp>=0?'pos':'neg'}">${moneyExact(inc-exp)}</b>${fc ? ` · תחזית הוצאות קבועות: <span class="neg">${moneyExact(fc)}</span>` : ''}`;
+  info.innerHTML = `<b>${esc(el.dataset.label)}</b> · הכנסות: <span class="pos">${moneyExact(inc)}</span> · הוצאות: <span class="neg">${moneyExact(exp)}</span> · רווח: <b class="${inc-exp>=0?'pos':'neg'}">${moneyExact(inc-exp)}</b>${fc ? ` · תחזית הוצאות קבועות: <span class="neg">${moneyExact(fc)}</span>` : ''}`;
 }
 document.addEventListener('click', e => { const b = e.target.closest('[data-bar]'); if (b) showBarInfo(b); });
 document.addEventListener('mouseover', e => { const b = e.target.closest('[data-bar]'); if (b) showBarInfo(b); });
