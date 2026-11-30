@@ -205,6 +205,8 @@ select.btn-select option{background:#fff;color:var(--ink)}
 .grand-total{display:flex;flex-wrap:wrap;align-items:baseline;gap:6px 16px;margin-top:18px;padding:14px 16px;border-radius:12px;background:#f5f7fb;font-weight:600}
 .grand-total b{font-size:20px}
 .grand-total .sub{font-weight:400}
+.sec-cell{font-weight:700;padding-top:18px!important;border-bottom:1px solid var(--line)}
+.card.notice{background:#fff8e6;border:1px solid #f3d27a}
 </style>
 </head>
 <body>
@@ -248,14 +250,32 @@ const MONTHS_HE = ['ינו','פבר','מרץ','אפר','מאי','יוני','יו
 const DEFAULT_CATS = ['שיווק ופרסום','תוכנה ושירותים','משרד ותפעול','משלוחים','חומרי קורס','שכר','ביטוח וחשבונאות','אחר'];
 const PAGES = {
   dashboard:'תמונת מצב', income:'מכירות מוצרים', tracks:'מסלולי קורס ותלמידים',
-  campaigns:'קמפיינים', products:'מוצרים', recurring:'הוצאות קבועות', staff:'עובדים', reports:'דוחות', settings:'הגדרות וגיבוי'
+  campaigns:'קמפיינים', products:'מוצרים', recurring:'הוצאות קבועות', staff:'עובדים', tax:'מסים וסטטוס', reports:'דוחות', settings:'הגדרות וגיבוי'
 };
 
+// Official 2026 figures (Israel Tax Authority / National Insurance). Editable in the "מסים וסטטוס" tab.
+function taxDefaults(){
+  return {
+    year: 2026,
+    brackets: [[84120,10],[120720,14],[228000,20],[301200,31],[560280,35],[0,47]],   // annual upper limit (0 = no limit), rate %
+    surtaxThreshold: 721560, surtaxRate: 3,
+    pointValue: 2904, basePointsMale: 2.25, basePointsFemale: 2.75,
+    childFather: {birth:2.5, a1_2:4.5, a3:3.5, a4_5:2.5, a6_17:1, a18:0},
+    childMother: {birth:2.5, a1_2:4.5, a3:3.5, a4_5:2.5, a6_17:2, a18:0.5},
+    seReducedBl:4.47, seReducedHealth:3.23, seFullBl:12.83, seFullHealth:5.17,
+    blReducedMonthly:7703, blMaxMonthly:51910, blMinMonthly:3442, blDeductPct:52,
+    empReduced:4.51, empFull:7.6
+  };
+}
+function ownerDefaults(){
+  return {businessType:'murshe', gender:'male', children:'', extraPoints:0, extraDeductions:0, extraCredits:0, advIncomeTax:0, advBl:0};
+}
 function emptyDb(){
   return {
     settings:{
       businessName:'העסק שלי', vatRegistered:true, stripVat:true, vatRate:18,
-      allocation:'students', theme:'classic', categories:[...DEFAULT_CATS]
+      allocation:'students', theme:'classic', categories:[...DEFAULT_CATS],
+      feePct:1.1, owner:ownerDefaults(), tax:taxDefaults()
     },
     campaigns:[], tracks:[], products:[], sales:[], expenses:[],
     recurring:[], annual:[], employees:[], worklog:[]
@@ -359,6 +379,12 @@ migrate();
 // Cleans up data from older versions and removes references to deleted campaigns.
 function migrate(){
   delete db.customers;
+  db.settings.tax = Object.assign(taxDefaults(), db.settings.tax || {});
+  db.settings.tax.childFather = Object.assign(taxDefaults().childFather, db.settings.tax.childFather || {});
+  db.settings.tax.childMother = Object.assign(taxDefaults().childMother, db.settings.tax.childMother || {});
+  db.settings.owner = Object.assign(ownerDefaults(), db.settings.owner || {});
+  if (db.settings.feePct === undefined) db.settings.feePct = 1.1;
+  db.employees.forEach(e => { if (e.pensionPct === undefined) e.pensionPct = 12.5; if (e.studyPct === undefined) e.studyPct = 0; });
   // Older version stored per-student costs as "customer" scope; they become general expenses.
   db.expenses.forEach(e => { if (e.scope === 'customer') e.scope = 'general'; });
   db.sales.forEach(s => { if (!s.month) s.month = String(s.date||'').slice(0,7); if (!s.date) s.date = `${s.month}-01`; });
@@ -420,7 +446,17 @@ const prodById = id => db.products.find(p=>p.id===id);
 const prodName = id => prodById(id)?.name || '—';
 const empById = id => db.employees.find(e=>e.id===id);
 const prodUnitCost = p => (Number(p?.unitCost)||0) + (Number(p?.extraCost)||0);
-const saleUnitProfit = s => (Number(s.price)||0) - prodUnitCost(prodById(s.productId));
+// Employer cost of one employee for one month: gross + employer national insurance (by monthly tiers) + pension + study fund
+function employerCost(emp, hours){
+  const T = db.settings.tax;
+  const gross = (Number(hours)||0) * (Number(emp?.rate)||0);
+  const red = Math.min(gross, T.blReducedMonthly), full = Math.max(0, Math.min(gross, T.blMaxMonthly) - T.blReducedMonthly);
+  const bl = red*T.empReduced/100 + full*T.empFull/100;
+  const pension = gross*(Number(emp?.pensionPct)||0)/100, study = gross*(Number(emp?.studyPct)||0)/100;
+  return {gross, bl, pension, study, total: gross + bl + pension + study};
+}
+const feeRate = () => (Number(db.settings.feePct)||0)/100;   // credit-card clearing fee on every income
+const saleUnitProfit = s => (Number(s.price)||0) * (1 - feeRate()) - prodUnitCost(prodById(s.productId));
 const perStudentOf = campId => db.expenses.filter(e => e.scope==='perStudent' && e.campaignId===campId).reduce((a,e)=>a+(Number(e.amount)||0),0);
 // A per-student expense belongs to one track, or to all tracks of its campaign (no trackId / track no longer valid)
 const expTrack = e => { const t = e.trackId ? db.tracks.find(x => x.id===e.trackId) : null; return t && t.campaignId===e.campaignId ? t : null; };
@@ -466,12 +502,17 @@ function expenseRows(y){
     rows.push({d:e.date, ym:ymOf(e.date), name:e.name, cat:e.category||'אחר', gross:amt, net:amt, ex:vatOff(amt, e.vat),
                group:'general', srcId:e.id, vat:!!e.vat});
   });
+  const months = {};   // employee + month -> hours (national insurance tiers are monthly)
   db.worklog.forEach(w => {
     if (yearOf(w.month)!==y) return;
-    const emp = empById(w.employeeId);
-    const hours = Number(w.hours)||0, rate = Number(emp?.rate)||0, cost = hours*rate;
-    rows.push({d:`${w.month}-01`, ym:w.month, name:`שכר: ${emp?.name||'עובד'}`, cat:'שכר', gross:cost, net:cost, ex:cost,
-               group:'salary', srcId:w.employeeId, hours, rate, vat:false});
+    const k = w.employeeId + '|' + w.month;
+    months[k] = (months[k]||0) + (Number(w.hours)||0);
+  });
+  Object.entries(months).forEach(([k, hours]) => {
+    const [empId, month] = k.split('|');
+    const emp = empById(empId), c = employerCost(emp, hours);
+    rows.push({d:`${month}-01`, ym:month, name:`שכר: ${emp?.name||'עובד'}`, cat:'שכר', gross:c.total, net:c.total, ex:c.total,
+               group:'salary', srcId:empId, hours, rate:Number(emp?.rate)||0, salary:c, vat:false});
   });
   return rows;
 }
@@ -496,9 +537,9 @@ function revenueRows(y){
   db.sales.forEach(s => {
     if (yearOf(s.date)!==y) return;
     const qty = Number(s.qty)||0, price = Number(s.price)||0, unitCost = prodUnitCost(prodById(s.productId));
-    const sales = qty*price, cost = qty*unitCost, net = sales - cost;
+    const sales = qty*price, cost = qty*unitCost, fee = sales*feeRate(), net = sales - cost - fee;
     rows.push({d:s.date, ym:ymOf(s.date), name:`מוצר: ${prodName(s.productId)}`, cat:'מוצרים', gross:net, net,
-               ex: exVat(sales) - vatOff(cost, true), group:'product', productId:s.productId, qty, sales, cost, inc:true});
+               ex: exVat(sales) - vatOff(cost, true) - fee, group:'product', productId:s.productId, qty, sales, cost, fee, inc:true});
   });
   return rows;
 }
@@ -539,10 +580,11 @@ function campaignStat(c){
   const items = campaignExpenseItems(c);
   const studentExp = items.filter(r => r.kind==='student').reduce((a,r)=>a+r.net,0);
   const campExp = items.filter(r => r.kind==='campaign').reduce((a,r)=>a+r.net,0);
-  const direct = studentExp + campExp;
+  const fee = course * feeRate();
+  const direct = studentExp + campExp + fee;
   const profit = course - direct;
-  const profitEx = exVat(course) - items.reduce((a,r)=>a+vatOff(r.net, r.vat),0);
-  return {c, students:st, course, studentExp, campExp, direct, profit, profitEx, perStudent: st ? profit/st : 0};
+  const profitEx = exVat(course) - items.reduce((a,r)=>a+vatOff(r.net, r.vat),0) - fee;
+  return {c, students:st, course, studentExp, campExp, fee, direct, profit, profitEx, perStudent: st ? profit/st : 0};
 }
 function campaignStats(y){
   return db.campaigns.filter(c => Number(c.year)===y).map(c => campaignStat(c));
@@ -599,7 +641,8 @@ const SCHEMA = {
       {l:'תלמידים', f:t=>num(t.students)},
       {l:'סה"כ', f:t=>`<span class="num">${money((Number(t.price)||0)*(Number(t.students)||0))}</span>`},
       {l:'הוצאות לתלמיד', f:t=>money(perStudentOfTrack(t))},
-      {l:'רווח סופי לתלמיד', f:t=>{ const m=(Number(t.price)||0) - perStudentOfTrack(t); return `<b class="num ${m>=0?'pos':'neg'}">${money(m)}</b>`; }}
+      {l:'עמלת סליקה', f:t=>money((Number(t.price)||0) * feeRate())},
+      {l:'רווח סופי לתלמיד', f:t=>{ const m=(Number(t.price)||0) * (1 - feeRate()) - perStudentOfTrack(t); return `<b class="num ${m>=0?'pos':'neg'}">${money(m)}</b>`; }}
     ]
   },
   products:{
@@ -616,8 +659,9 @@ const SCHEMA = {
       {l:'מחיר לקוח', f:p=>money(p.price)},
       {l:'עלות ליחידה', f:p=>money(p.unitCost)},
       {l:'משלוח ואריזה', f:p=>money(p.extraCost)},
+      {l:'עמלת סליקה', f:p=>money((Number(p.price)||0) * feeRate())},
       {l:'רווח ליחידה', f:p=>{
-        const price=Number(p.price)||0; const m=price-prodUnitCost(p);
+        const price=Number(p.price)||0; const m=price*(1-feeRate())-prodUnitCost(p);
         return `<span class="num ${m>=0?'pos':'neg'}">${money(m)}</span> <span class="sub">(${pct(m,price)})</span>`;
       }}
     ]
@@ -770,12 +814,17 @@ const SCHEMA = {
     label:'עובד', newLabel:'עובד חדש',
     fields:[
       {k:'name', l:'שם העובד', t:'text', req:1},
-      {k:'rate', l:'תעריף לשעה', t:'number', req:1}
+      {k:'rate', l:'שכר ברוטו לשעה (מה שסוכם עם העובד)', t:'number', req:1},
+      {k:'pensionPct', l:'פנסיה מעסיק % (תגמולים + פיצויים; 0 אם עדיין לא מפרישים)', t:'number', def:12.5},
+      {k:'studyPct', l:'קרן השתלמות מעסיק % (0 אם אין)', t:'number', def:0}
     ],
-    beforeSave:d => { d.rate=Number(d.rate)||0; },
+    beforeSave:d => { d.rate=Number(d.rate)||0; d.pensionPct=Number(d.pensionPct)||0; d.studyPct=Number(d.studyPct)||0; },
     cols:[
       {l:'שם', f:e=>esc(e.name)},
-      {l:'תעריף לשעה', f:e=>money(e.rate)}
+      {l:'ברוטו לשעה', f:e=>money(e.rate)},
+      {l:'פנסיה מעסיק', f:e=>`${dec(e.pensionPct||0)}%`},
+      {l:'קרן השתלמות', f:e=>`${dec(e.studyPct||0)}%`},
+      {l:'עלות מעביד לשעה', f:e=>{ const r=Number(e.rate)||0, T=db.settings.tax; return `<b class="num">${moneyExact(r*(1 + (T.empReduced + (Number(e.pensionPct)||0) + (Number(e.studyPct)||0))/100))}</b>`; }}
     ]
   },
   worklog:{
@@ -790,7 +839,10 @@ const SCHEMA = {
       {l:'חודש', f:w=>esc(w.month)},
       {l:'עובד', f:w=>esc(empById(w.employeeId)?.name||'—')},
       {l:'שעות', f:w=>num(w.hours)},
-      {l:'עלות', f:w=>`<span class="num">${money((Number(w.hours)||0)*(Number(empById(w.employeeId)?.rate)||0))}</span>`}
+      {l:'ברוטו', f:w=>money(employerCost(empById(w.employeeId), w.hours).gross)},
+      {l:'ביטוח לאומי מעסיק', f:w=>money(employerCost(empById(w.employeeId), w.hours).bl)},
+      {l:'פנסיה והשתלמות', f:w=>{ const c=employerCost(empById(w.employeeId), w.hours); return money(c.pension + c.study); }},
+      {l:'עלות מעביד', f:w=>`<b class="num">${money(employerCost(empById(w.employeeId), w.hours).total)}</b>`}
     ]
   }
 };
@@ -914,13 +966,14 @@ function campCard(s){
     <div class="sub" style="margin-top:6px">${num(s.students)} תלמידים</div>
     ${tracks.length ? `<div class="table-wrap"><table class="camp-tbl">
       <thead><tr><th>סוג מסלול</th><th>מספר תלמידים</th><th>רווח סופי לתלמיד</th><th>סה"כ רווח למסלול</th></tr></thead>
-      <tbody>${tracks.map(t => { const per = (Number(t.price)||0) - perStudentOfTrack(t); const n = Number(t.students)||0;
+      <tbody>${tracks.map(t => { const per = (Number(t.price)||0) * (1 - feeRate()) - perStudentOfTrack(t); const n = Number(t.students)||0;
         return `<tr><td>${esc(t.name)}</td><td class="num">${num(n)}</td><td class="num">${money(per)}</td><td class="num"><b class="${per*n>=0?'pos':'neg'}">${money(per*n)}</b></td></tr>`; }).join('')}</tbody>
     </table></div>` : '<div class="sub" style="margin:10px 0">אין מסלולים</div>'}
     <div class="mini">
       <div><span>הכנסה</span><b>${money(s.course)}</b></div>
       <div><span>הוצאות לתלמיד</span><b>${money(s.studentExp)}</b></div>
       <div><span>הוצאות קמפיין</span><b>${money(s.campExp)}</b></div>
+      <div><span>עמלת סליקה (${dec(db.settings.feePct)}%)</span><b>${money(s.fee)}</b></div>
       <div><span>סך כל ההוצאות</span><b>${money(s.direct)}</b></div>
       <div class="mini-total"><span>רווח (הכנסה פחות סך כל ההוצאות)</span><b class="${s.profit>=0?'pos':'neg'}">${money(s.profit)}</b></div>
     </div>
@@ -975,7 +1028,7 @@ function buildCampaignReport(){
     subtitle: `${c.season==='summer'?'קיץ':'חורף'} ${y}`,
     kpis: [
       ['תלמידים', st.students, 'n'], ['הכנסה', st.course, 'm'], ['הוצאות לתלמיד', st.studentExp, 'm'],
-      ['הוצאות קמפיין', st.campExp, 'm'], ['סך כל ההוצאות', st.direct, 'm'], ['רווח', st.profit, 'm'], ['רווח לתלמיד', st.perStudent, 'm']
+      ['הוצאות קמפיין', st.campExp, 'm'], ['עמלת סליקה', st.fee, 'm'], ['סך כל ההוצאות', st.direct, 'm'], ['רווח', st.profit, 'm'], ['רווח לתלמיד', st.perStudent, 'm']
     ],
     sections: [
       {title:'מסלולים', headers:['מסלול','מחיר','תלמידים','הכנסה'], types:['t','m','n','m'],
@@ -1094,6 +1147,180 @@ function exportReportCsv(){
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
+/* ============ Income tax & national insurance (self-employed) ============ */
+function childPoints(age, gender){
+  const c = gender==='female' ? db.settings.tax.childMother : db.settings.tax.childFather;
+  if (age < 0) return 0;
+  if (age === 0) return +c.birth || 0;
+  if (age <= 2) return +c.a1_2 || 0;
+  if (age === 3) return +c.a3 || 0;
+  if (age <= 5) return +c.a4_5 || 0;
+  if (age <= 17) return +c.a6_17 || 0;
+  if (age === 18) return +c.a18 || 0;
+  return 0;
+}
+function childYears(){
+  return String(db.settings.owner.children||'').split(/[\s,;]+/).map(Number).filter(n => n > 1900 && n < 2200);
+}
+function taxCalc(y){
+  const T = db.settings.tax, O = db.settings.owner, S = summary(y);
+  const patur = O.businessType === 'patur';
+  const profit = patur ? S.profit : S.profitEx;          // business profit without VAT
+  const base0 = Math.max(0, profit);
+  // National insurance + health, annual, by the monthly tiers x 12, never below the minimum income
+  const red = T.blReducedMonthly*12, max = T.blMaxMonthly*12, min = T.blMinMonthly*12;
+  const blBase = Math.min(Math.max(base0, min), max);
+  const redPart = Math.min(blBase, red), fullPart = Math.max(0, blBase - red);
+  const blNat = redPart*T.seReducedBl/100 + fullPart*T.seFullBl/100;
+  const blHealth = redPart*T.seReducedHealth/100 + fullPart*T.seFullHealth/100;
+  const bl = blNat + blHealth;
+  const blDeduct = blNat * T.blDeductPct/100;
+  const taxable = Math.max(0, base0 - blDeduct - (Number(O.extraDeductions)||0));
+  let prev = 0, bracketTax = 0;
+  const brackets = T.brackets.map(([top, rate]) => {
+    const upper = Number(top) > 0 ? Number(top) : Infinity;
+    const part = Math.max(0, Math.min(taxable, upper) - prev);
+    const row = {from: prev, to: upper, rate: Number(rate)||0, part, tax: part*(Number(rate)||0)/100};
+    bracketTax += row.tax; prev = upper;
+    return row;
+  });
+  const surtax = Math.max(0, taxable - T.surtaxThreshold) * T.surtaxRate/100;
+  const kids = childYears().map(by => ({by, age: y - by, pts: childPoints(y - by, O.gender)})).filter(k => k.age >= 0);
+  const basePts = O.gender==='female' ? T.basePointsFemale : T.basePointsMale;
+  const points = basePts + kids.reduce((a,k)=>a+k.pts,0) + (Number(O.extraPoints)||0);
+  const credit = points * T.pointValue + (Number(O.extraCredits)||0);
+  const incomeTax = Math.max(0, bracketTax - credit) + surtax;
+  const totalPay = incomeTax + bl;
+  const advances = (Number(O.advIncomeTax)||0) + (Number(O.advBl)||0);
+  return {y, S, profit, patur, blBase, redPart, fullPart, blNat, blHealth, bl, blDeduct, taxable, brackets, bracketTax, surtax,
+          kids, basePts, points, credit, incomeTax, totalPay, advances, balance: totalPay - advances, finalProfit: profit - totalPay,
+          minApplied: base0 < min};
+}
+
+function viewTax(){
+  const y = state.year, T = db.settings.tax, O = db.settings.owner, X = taxCalc(y);
+  const row = (label, val, cls='') => `<tr class="${cls}"><td>${label}</td><td class="num">${val}</td></tr>`;
+  const rng = (a,b) => b===Infinity ? `מעל ${money(a)}` : `${money(a)} – ${money(b)}`;
+  const num0 = v => esc(v ?? '');
+  const field = (name, label, val, step='any') => `<label>${label}<input name="${name}" type="number" step="${step}" value="${num0(val)}"></label>`;
+  const kidsRows = X.kids.length ? X.kids.map(k => `<tr><td>ילד/ה שנולד/ה ב-${k.by} (גיל ${k.age} בשנת ${y})</td><td class="num">${dec(k.pts)} נק'</td></tr>`).join('') : '';
+  return `
+    ${y !== Number(T.year) ? `<div class="card notice">השיעורים שמוזנים למטה הם של שנת ${num0(T.year)}. החישוב לשנת ${y} נעשה לפיהם; כדאי לעדכן אותם לשנה הנבחרת.</div>` : ''}
+    <div class="kpis">
+      ${kpi('רווח העסק לפני מס', money(X.profit), 'var(--teal)', X.patur ? 'עוסק פטור: לפי הסכומים כפי שהוזנו' : 'בהפחתת מע"מ, אחרי עמלת סליקה')}
+      ${kpi('ביטוח לאומי ובריאות', money(X.bl), 'var(--amber)', `${money(X.bl/12)} לחודש`)}
+      ${kpi('מס הכנסה', money(X.incomeTax), 'var(--rose)', `${money(X.incomeTax/12)} לחודש`)}
+      ${kpi('רווח סופי', money(X.finalProfit), X.finalProfit>=0?'var(--teal)':'var(--rose)', `אחרי מע"מ, עמלת סליקה, ביטוח לאומי ומס הכנסה · ${money(X.finalProfit/12)} לחודש`)}
+    </div>
+
+    <div class="grid-2">
+      <form id="ownerForm" class="card">
+        <div class="card-h"><div><h2>הסטטוס שלי</h2><div class="sub">משפיע על נקודות הזיכוי ועל החישוב</div></div><button class="btn" type="submit">שמירה</button></div>
+        <div class="form-grid">
+          <label>סוג העסק<select name="businessType">
+            <option value="murshe" ${O.businessType!=='patur'?'selected':''}>עוסק מורשה</option>
+            <option value="patur" ${O.businessType==='patur'?'selected':''}>עוסק פטור</option>
+          </select></label>
+          <label>בעל העסק<select name="gender">
+            <option value="male" ${O.gender!=='female'?'selected':''}>גבר</option>
+            <option value="female" ${O.gender==='female'?'selected':''}>אישה</option>
+          </select></label>
+          <label>שנות לידה של הילדים (מופרדות בפסיק)<input name="children" value="${esc(O.children||'')}" placeholder="לדוגמה: 2012, 2015, 2019"></label>
+          ${field('feePct','עמלת סליקת אשראי (%) על כל ההכנסות', db.settings.feePct)}
+          ${field('extraPoints','נקודות זיכוי נוספות (תואר, יישוב מזכה וכו\')', O.extraPoints)}
+          ${field('extraDeductions','ניכויים נוספים מההכנסה, ₪ לשנה (פנסיה, קרן השתלמות)', O.extraDeductions)}
+          ${field('extraCredits','זיכויים נוספים, ₪ לשנה (תרומות, פנסיה)', O.extraCredits)}
+          ${field('advIncomeTax','מקדמות מס הכנסה ששולמו השנה, ₪', O.advIncomeTax)}
+          ${field('advBl','מקדמות ביטוח לאומי ששולמו השנה, ₪', O.advBl)}
+        </div>
+        <p class="sub" style="margin-top:12px">את הסכומים של ניכויים וזיכויים נוספים כדאי לקבל מרואה החשבון. החישוב הוא הערכה ואינו מחליף ייעוץ מקצועי.</p>
+      </form>
+
+      <div class="card">
+        <div class="card-h"><div><h2>פירוט התשלומים לשנת ${y}</h2><div class="sub">לפי הרווח בתמונת מצב לשנה המלאה</div></div></div>
+        <div class="table-wrap"><table class="tbl detail-tbl"><tbody>
+          ${row(X.patur ? 'רווח העסק' : 'רווח העסק (בהפחתת מע"מ)', money(X.profit), 'sum-row')}
+          <tr><td colspan="2" class="sec-cell">ביטוח לאומי ובריאות (עצמאי)</td></tr>
+          ${X.minApplied ? row(`הכנסה נמוכה מהמינימום: החישוב לפי הכנסה מזערית של ${money(T.blMinMonthly)} לחודש`, money(X.blBase)) : ''}
+          ${row(`מדרגה מופחתת: ${money(X.redPart)} × ${dec(T.seReducedBl + T.seReducedHealth)}%`, money(X.redPart*(T.seReducedBl+T.seReducedHealth)/100))}
+          ${row(`מדרגה מלאה: ${money(X.fullPart)} × ${dec(T.seFullBl + T.seFullHealth)}%`, money(X.fullPart*(T.seFullBl+T.seFullHealth)/100))}
+          ${row(`מתוכם ביטוח לאומי ${money(X.blNat)}, ביטוח בריאות ${money(X.blHealth)}`, '')}
+          ${row('סה"כ ביטוח לאומי ובריאות', money(X.bl), 'sum-row')}
+          <tr><td colspan="2" class="sec-cell">מס הכנסה</td></tr>
+          ${row(`ניכוי ${dec(T.blDeductPct)}% מדמי הביטוח הלאומי (בלי בריאות)`, '−' + money(X.blDeduct))}
+          ${Number(O.extraDeductions) ? row('ניכויים נוספים', '−' + money(O.extraDeductions)) : ''}
+          ${row('הכנסה חייבת במס', money(X.taxable), 'sum-row')}
+          ${X.brackets.filter(b => b.part > 0).map(b => row(`${rng(b.from, b.to)} × ${dec(b.rate)}%`, money(b.tax))).join('')}
+          ${X.surtax ? row(`מס יסף ${dec(T.surtaxRate)}% מעל ${money(T.surtaxThreshold)}`, money(X.surtax)) : ''}
+          ${row('מס לפי מדרגות', money(X.bracketTax + X.surtax))}
+          ${row(`נקודות זיכוי בסיס (${O.gender==='female'?'אישה':'גבר'})`, `${dec(X.basePts)} נק'`)}
+          ${kidsRows}
+          ${Number(O.extraPoints) ? row('נקודות זיכוי נוספות', `${dec(O.extraPoints)} נק'`) : ''}
+          ${row(`סה"כ ${dec(X.points)} נקודות × ${money(T.pointValue)}${Number(O.extraCredits) ? ' + זיכויים נוספים' : ''}`, '−' + money(X.credit))}
+          ${row('מס הכנסה לתשלום', money(X.incomeTax), 'sum-row')}
+          <tr><td colspan="2" class="sec-cell">סיכום</td></tr>
+          ${row('סה"כ מס הכנסה וביטוח לאומי לשנה', money(X.totalPay), 'sum-row')}
+          ${row('לחודש בממוצע', money(X.totalPay/12))}
+          ${X.advances ? row('מקדמות ששולמו', '−' + money(X.advances)) : ''}
+          ${X.advances ? row(X.balance >= 0 ? 'יתרה לתשלום' : 'צפוי החזר', money(Math.abs(X.balance)), 'sum-row') : ''}
+          ${row('רווח סופי אחרי מס הכנסה וביטוח לאומי', `<b class="${X.finalProfit>=0?'pos':'neg'}">${money(X.finalProfit)}</b>`, 'sum-row')}
+        </tbody></table></div>
+      </div>
+    </div>
+
+    <form id="ratesForm" class="card">
+      <div class="card-h"><div><h2>שיעורים לשנת המס</h2><div class="sub">מולא לפי הנתונים הרשמיים של ${num0(T.year)}. כדאי לעדכן בכל ינואר.</div></div><button class="btn" type="submit">שמירת שיעורים</button></div>
+      <div class="form-grid">
+        ${field('year','שנת השיעורים', T.year, 1)}
+        ${field('pointValue','שווי נקודת זיכוי לשנה (₪)', T.pointValue)}
+        ${field('basePointsMale','נקודות בסיס לגבר', T.basePointsMale)}
+        ${field('basePointsFemale','נקודות בסיס לאישה', T.basePointsFemale)}
+      </div>
+      <h3 class="sec-title">מדרגות מס הכנסה (שנתי)</h3>
+      <div class="form-grid">
+        ${T.brackets.map(([top, rate], i) => `${field('bTop'+i, `מדרגה ${i+1}: עד ₪ (0 = ללא תקרה)`, top, 1)}${field('bRate'+i, `מדרגה ${i+1}: שיעור %`, rate)}`).join('')}
+        ${field('surtaxThreshold','מס יסף: מעל ₪ לשנה', T.surtaxThreshold, 1)}
+        ${field('surtaxRate','מס יסף: שיעור %', T.surtaxRate)}
+      </div>
+      <h3 class="sec-title">נקודות זיכוי לילד לפי גיל בשנת המס</h3>
+      <div class="form-grid">
+        ${[['birth','שנת הלידה'],['a1_2','גיל 1–2'],['a3','גיל 3'],['a4_5','גיל 4–5'],['a6_17','גיל 6–17'],['a18','גיל 18']].map(([k,l]) =>
+          `${field('cf_'+k, `${l}: אב`, T.childFather[k])}${field('cm_'+k, `${l}: אם`, T.childMother[k])}`).join('')}
+      </div>
+      <h3 class="sec-title">ביטוח לאומי</h3>
+      <div class="form-grid">
+        ${field('blReducedMonthly','מדרגה מופחתת: עד ₪ לחודש', T.blReducedMonthly, 1)}
+        ${field('blMaxMonthly','הכנסה מרבית לחודש ₪', T.blMaxMonthly, 1)}
+        ${field('blMinMonthly','הכנסה מזערית לעצמאי ₪ לחודש', T.blMinMonthly, 1)}
+        ${field('blDeductPct','ניכוי מדמי הביטוח הלאומי %', T.blDeductPct)}
+        ${field('seReducedBl','עצמאי מופחת: ביטוח לאומי %', T.seReducedBl)}
+        ${field('seReducedHealth','עצמאי מופחת: בריאות %', T.seReducedHealth)}
+        ${field('seFullBl','עצמאי מלא: ביטוח לאומי %', T.seFullBl)}
+        ${field('seFullHealth','עצמאי מלא: בריאות %', T.seFullHealth)}
+        ${field('empReduced','מעסיק על עובד, מופחת %', T.empReduced)}
+        ${field('empFull','מעסיק על עובד, מלא %', T.empFull)}
+      </div>
+      <div class="btn-row" style="margin-top:14px"><button class="btn ghost" type="button" data-act="tax-reset">החזרת שיעורי 2026 הרשמיים</button></div>
+    </form>`;
+}
+function saveOwner(form){
+  const g = n => form.querySelector(`[name="${n}"]`).value;
+  const O = db.settings.owner;
+  O.businessType = g('businessType'); O.gender = g('gender'); O.children = g('children').trim();
+  ['extraPoints','extraDeductions','extraCredits','advIncomeTax','advBl'].forEach(k => O[k] = Number(g(k)) || 0);
+  db.settings.feePct = Math.max(0, Number(g('feePct')) || 0);
+  save(); render(); toast('הסטטוס נשמר');
+}
+function saveRates(form){
+  const g = n => Number(form.querySelector(`[name="${n}"]`).value) || 0;
+  const T = db.settings.tax;
+  ['year','pointValue','basePointsMale','basePointsFemale','surtaxThreshold','surtaxRate','blReducedMonthly','blMaxMonthly','blMinMonthly','blDeductPct',
+   'seReducedBl','seReducedHealth','seFullBl','seFullHealth','empReduced','empFull'].forEach(k => T[k] = g(k));
+  T.brackets = T.brackets.map((b, i) => [g('bTop'+i), g('bRate'+i)]);
+  Object.keys(T.childFather).forEach(k => { T.childFather[k] = g('cf_'+k); T.childMother[k] = g('cm_'+k); });
+  save(); render(); toast('השיעורים נשמרו');
+}
+
 /* ============ Snapshot detail tables ============ */
 function detailTable(title, headers, types, rows, totalLabel, totals){
   const cell = (v,t) => `<td class="${t==='t'?'':'num'}">${t==='t' ? v : (t==='n' ? num(v) : (v===null ? '' : money(v)))}</td>`;
@@ -1119,16 +1346,16 @@ function incomeDetail(S){
   const cTot = Object.values(camp).reduce((a,o)=>({actual:a.actual+o.actual, fc:a.fc+o.fc}), {actual:0, fc:0});
   const prod = {};
   S.rv.filter(r => r.group==='product').forEach(r => {
-    const o = prod[r.productId] || (prod[r.productId] = {qty:0, sales:0, cost:0, net:0});
-    o.qty += r.qty; o.sales += r.sales; o.cost += r.cost; o.net += r.net;
+    const o = prod[r.productId] || (prod[r.productId] = {qty:0, sales:0, cost:0, fee:0, net:0});
+    o.qty += r.qty; o.sales += r.sales; o.cost += r.cost; o.fee += r.fee; o.net += r.net;
   });
-  const prodRows = Object.entries(prod).sort((a,b)=>b[1].net-a[1].net).map(([id,o]) => [esc(prodName(id)), o.qty, o.sales, o.cost, o.net]);
+  const prodRows = Object.entries(prod).sort((a,b)=>b[1].net-a[1].net).map(([id,o]) => [esc(prodName(id)), o.qty, o.sales, o.cost, o.fee, o.net]);
   const pTot = Object.values(prod).reduce((a,o)=>a+o.net,0);
-  return detailTable('הכנסות מקורסים (רווח הקמפיין מחולק ל-6 חודשים)',
+  return detailTable('הכנסות מקורסים (רווח הקמפיין אחרי עמלת סליקה, מחולק ל-6 חודשים)',
       ['קמפיין','רווח הקמפיין','חלק חודשי','חודשים בתקופה','הכנסה בתקופה', ...(hasFc ? ['תחזית'] : [])],
       ['t','m','m','t','m','m'], campRows, 'סה"כ הכנסות מקורסים', [cTot.actual, ...(hasFc ? [cTot.fc] : [])])
-    + detailTable('הכנסות ממוצרים (אחרי עלות המוצר, משלוח ואריזה)',
-      ['מוצר','יחידות','מכירות','עלות, משלוח ואריזה','הכנסה נקייה'], ['t','n','m','m','m'], prodRows, 'סה"כ הכנסות ממוצרים', [pTot])
+    + detailTable('הכנסות ממוצרים (אחרי עלות המוצר, משלוח ואריזה ועמלת סליקה)',
+      ['מוצר','יחידות','מכירות','עלות, משלוח ואריזה','עמלת סליקה','הכנסה נקייה'], ['t','n','m','m','m','m'], prodRows, 'סה"כ הכנסות ממוצרים', [pTot])
     + `<div class="grand-total"><span>סה"כ הכנסות</span><b>${money(S.income)}</b>${hasFc ? `<span class="sub">תחזית לחודשים הבאים: ${money(S.incomeForecast)}</span>` : ''}</div>`;
 }
 function expenseDetail(S){
@@ -1151,16 +1378,16 @@ function expenseDetail(S){
   const general = S.ex.filter(r => r.group==='general').sort((a,b)=>String(b.d).localeCompare(String(a.d)));
   const emp = {};
   S.ex.filter(r => r.group==='salary').forEach(r => {
-    const o = emp[r.srcId] || (emp[r.srcId] = {hours:0, rate:r.rate, total:0});
-    o.hours += r.hours; o.total += r.net;
+    const o = emp[r.srcId] || (emp[r.srcId] = {hours:0, gross:0, bl:0, fund:0, total:0});
+    o.hours += r.hours; o.gross += r.salary.gross; o.bl += r.salary.bl; o.fund += r.salary.pension + r.salary.study; o.total += r.net;
   });
   const sumNet = arr => arr.reduce((a,r)=>a+r.net,0);
   return fixedTable('monthly', 'הוצאות חודשיות קבועות', 'סכום חודשי', 'סה"כ הוצאות חודשיות קבועות')
     + fixedTable('annual', 'הוצאות שנתיות קבועות', 'סכום שנתי', 'סה"כ הוצאות שנתיות קבועות')
     + detailTable('הוצאות כלליות', ['תאריך','הוצאה','קטגוריה','סכום'], ['t','t','t','m'],
         general.map(r => [fmtDate(r.d), esc(r.name), `<span class="badge">${esc(r.cat)}</span>`, r.net]), 'סה"כ הוצאות כלליות', [sumNet(general)])
-    + detailTable('הוצאות עובדים', ['עובד','שעות','תעריף לשעה','סה"כ'], ['t','n','m','m'],
-        Object.entries(emp).map(([id,o]) => [esc(empById(id)?.name||'עובד'), o.hours, o.rate, o.total]), 'סה"כ הוצאות עובדים',
+    + detailTable('הוצאות עובדים (עלות מעביד)', ['עובד','שעות','ברוטו','ביטוח לאומי מעסיק','פנסיה והשתלמות','עלות מעביד'], ['t','n','m','m','m','m'],
+        Object.entries(emp).map(([id,o]) => [esc(empById(id)?.name||'עובד'), o.hours, o.gross, o.bl, o.fund, o.total]), 'סה"כ הוצאות עובדים',
         [Object.values(emp).reduce((a,o)=>a+o.total,0)])
     + `<div class="grand-total"><span>סה"כ הוצאות</span><b>${money(S.expense)}</b>${S.forecast ? `<span class="sub">תחזית לחודשים הבאים: ${money(S.forecast)}</span>` : ''}</div>`;
 }
@@ -1180,6 +1407,9 @@ function viewDashboard(){
     .sort((a,b)=>String(b.d).localeCompare(String(a.d))).slice(0,8);
   const openedCamps = db.campaigns.filter(c => yearOf(c.date)===y && (!onlyMonths || onlyMonths.includes(Number(String(c.date).slice(5,7))))).length;
   const expected = S.profit + S.incomeForecast - S.forecast;
+  const TX = taxCalc(y);
+  const taxPart = onlyMonths ? TX.totalPay/12 : TX.totalPay;
+  const finalProfit = (TX.patur ? S.profit : S.profitEx) - taxPart;
   const hasFc = S.forecast || S.incomeForecast;
 
   return `
@@ -1193,6 +1423,7 @@ function viewDashboard(){
         <div class="val-ex"><span>בהפחתת מע"מ</span><b class="${S.profitEx>=0?'pos':'neg'}">${money(S.profitEx)}</b></div>
         <div class="hint">${hasFc ? `צפוי אחרי התחזית: ${money(expected)}` : `שולי רווח ${pct(S.profit, S.income)}`}</div>
       </div>
+      ${kpi('רווח סופי', money(finalProfit), finalProfit>=0?'var(--teal)':'var(--rose)', `אחרי מע"מ, עמלת סליקה, ביטוח לאומי ומס הכנסה${onlyMonths ? ' · המס לפי חלק חודשי מהמס השנתי' : ''} · פירוט בלשונית "מסים וסטטוס"`)}
       ${kpi('תלמידים', num(S.students), 'var(--amber)', `${num(openedCamps)} קמפיינים נפתחו ב${periodLabel}`)}
     </div>
 
@@ -1250,7 +1481,7 @@ function viewIncome(){
   const profit = rows.reduce((a,s)=>a+saleUnitProfit(s)*(Number(s.qty)||0),0);
   const units = rows.reduce((a,s)=>a+(Number(s.qty)||0),0);
   const period = m ? `${MONTH_NAMES[m-1]} ${y}` : `שנת ${y}`;
-  return sectionFor('sales', 'מכירות מוצרים', `${period}: ${num(units)} יחידות, סה"כ רווח ${money(profit)}. הרווח מחושב לפי מחיר המכירה פחות עלות ליחידה ומשלוח ואריזה.`, '', inPeriod);
+  return sectionFor('sales', 'מכירות מוצרים', `${period}: ${num(units)} יחידות, סה"כ רווח ${money(profit)}. הרווח מחושב לפי מחיר המכירה פחות עלות ליחידה, משלוח ואריזה ועמלת סליקה.`, '', inPeriod);
 }
 
 const byCampaignThen = (key) => (a,b) => String(campById(b.campaignId)?.date||'').localeCompare(String(campById(a.campaignId)?.date||'')) || key(a,b);
@@ -1317,7 +1548,7 @@ function viewProducts(){
     <option value="az" ${state.prodSort==='az'?'selected':''}>לפי א–ב</option>
   </select>`;
   const sorter = state.prodSort==='az' ? (a,b) => String(a.name).localeCompare(String(b.name), 'he') : () => 0;
-  return sectionFor('products', 'מוצרים (תוספי תזונה)', 'רווח ליחידה = מחיר לקוח פחות עלות ליחידה ומשלוח ואריזה.', picker, null, sorter);
+  return sectionFor('products', 'מוצרים (תוספי תזונה)', `רווח ליחידה = מחיר לקוח פחות עלות ליחידה, משלוח ואריזה ועמלת סליקה (${dec(db.settings.feePct)}%).`, picker, null, sorter);
 }
 
 function viewRecurring(){
@@ -1329,8 +1560,9 @@ function viewRecurring(){
 }
 
 function viewStaff(){
-  return sectionFor('employees', 'עובדים ותעריפים', 'תעריף שעתי. העלות מחושבת לפי שעות שנרשמו.')
-       + sectionFor('worklog', 'שעות עבודה חודשיות', 'רישום שעות לכל עובד בכל חודש. העלות נכנסת להוצאות.');
+  const T = db.settings.tax;
+  return sectionFor('employees', 'עובדים ותעריפים', `מזינים את שכר הברוטו שסוכם. עלות המעביד כוללת ביטוח לאומי מעסיק (${dec(T.empReduced)}% עד ${money(T.blReducedMonthly)} בחודש, ${dec(T.empFull)}% מעל), פנסיה וקרן השתלמות. עלות לשעה מוצגת לפי המדרגה המופחתת.`)
+       + sectionFor('worklog', 'שעות עבודה חודשיות', 'רישום שעות לכל עובד בכל חודש. עלות המעביד המלאה נכנסת להוצאות.');
 }
 
 function viewSettings(){
@@ -1368,7 +1600,7 @@ function viewSettings(){
 
 const VIEWS = {
   dashboard:viewDashboard, income:viewIncome, tracks:viewTracks,
-  campaigns:viewCampaigns, products:viewProducts, recurring:viewRecurring, staff:viewStaff, reports:viewReports, settings:viewSettings
+  campaigns:viewCampaigns, products:viewProducts, recurring:viewRecurring, staff:viewStaff, tax:viewTax, reports:viewReports, settings:viewSettings
 };
 
 /* ============ Navigation & rendering ============ */
@@ -1470,13 +1702,14 @@ document.addEventListener('click', e => {
     return;
   }
   if (act==='logout') return logout();
+  if (act==='tax-reset'){ if (!confirm('להחזיר את כל השיעורים לנתונים הרשמיים של 2026?')) return; db.settings.tax = taxDefaults(); save(); render(); return toast('השיעורים הוחזרו'); }
   if (act==='print-report') return window.print();
   if (act==='csv-report') return exportReportCsv();
   if (act==='export') return exportBackup();
   if (act==='demo'){
     if (!confirm('לטעון נתוני דוגמה? הנתונים הקיימים יוחלפו. מומלץ להוריד גיבוי קודם.')) return;
     if (!confirm('אישור נוסף: הנתונים יוחלפו אצל כל המשתמשים, ואי אפשר לבטל את הפעולה. לטעון את נתוני הדוגמה?')) return;
-    db = demoDb(); save(); render(); toast('נטענו נתוני דוגמה');
+    db = demoDb(); migrate(); save(); render(); toast('נטענו נתוני דוגמה');
   }
   if (act==='reset'){
     if (!confirm('לאפס את כל הנתונים? מומלץ להוריד גיבוי קודם.')) return;
@@ -1490,6 +1723,8 @@ document.addEventListener('submit', e => {
   e.preventDefault();
   if (form.dataset.form) return submitItem(form);
   if (form.id==='settingsForm') return saveSettings(form);
+  if (form.id==='ownerForm') return saveOwner(form);
+  if (form.id==='ratesForm') return saveRates(form);
 });
 
 document.addEventListener('change', e => {
@@ -1527,6 +1762,7 @@ document.addEventListener('input', e => {
   });
 });
 
+const dec = v => new Intl.NumberFormat('he-IL',{maximumFractionDigits:2}).format(Number(v)||0);
 const moneyExact = n => new Intl.NumberFormat('he-IL',{style:'currency',currency:'ILS',minimumFractionDigits:2,maximumFractionDigits:2}).format(n||0);
 function showBarInfo(el){
   const info = document.getElementById('chartInfo'); if (!info) return;
