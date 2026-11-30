@@ -207,6 +207,18 @@ select.btn-select option{background:#fff;color:var(--ink)}
 .grand-total .sub{font-weight:400}
 .sec-cell{font-weight:700;padding-top:18px!important;border-bottom:1px solid var(--line)}
 .card.notice{background:#fff8e6;border:1px solid #f3d27a}
+.flow{display:flex;flex-wrap:wrap;align-items:stretch;gap:10px}
+.flow-step{flex:1 1 110px;min-width:0;display:flex;flex-direction:column;gap:4px;padding:14px 14px;border-radius:12px;background:#f5f7fb}
+.flow-step span{font-size:13px;color:var(--muted)}
+.flow-step b{font-size:18px;white-space:nowrap}
+.flow-step small{font-size:12px;color:var(--muted)}
+.flow-step.minus b{color:var(--rose)}
+.flow-step.mid{background:#eef6f4}
+.flow-step.final{background:var(--teal);color:#fff}
+.flow-step.final span,.flow-step.final small{color:rgba(255,255,255,.85)}
+.flow-step.final.neg{background:var(--rose)}
+.flow-op{align-self:center;font-style:normal;font-size:18px;font-weight:700;color:var(--muted)}
+@media(max-width:1100px){ .flow-op{display:none} }
 </style>
 </head>
 <body>
@@ -1206,13 +1218,6 @@ function viewTax(){
   const kidsRows = X.kids.length ? X.kids.map(k => `<tr><td>ילד/ה שנולד/ה ב-${k.by} (גיל ${k.age} בשנת ${y})</td><td class="num">${dec(k.pts)} נק'</td></tr>`).join('') : '';
   return `
     ${y !== Number(T.year) ? `<div class="card notice">השיעורים שמוזנים למטה הם של שנת ${num0(T.year)}. החישוב לשנת ${y} נעשה לפיהם; כדאי לעדכן אותם לשנה הנבחרת.</div>` : ''}
-    <div class="kpis">
-      ${kpi('רווח העסק לפני מס', money(X.profit), 'var(--teal)', X.patur ? 'עוסק פטור: לפי הסכומים כפי שהוזנו' : 'בהפחתת מע"מ, אחרי עמלת סליקה')}
-      ${kpi('ביטוח לאומי ובריאות', money(X.bl), 'var(--amber)', `${money(X.bl/12)} לחודש`)}
-      ${kpi('מס הכנסה', money(X.incomeTax), 'var(--rose)', `${money(X.incomeTax/12)} לחודש`)}
-      ${kpi('רווח סופי', money(X.finalProfit), X.finalProfit>=0?'var(--teal)':'var(--rose)', `אחרי מע"מ, עמלת סליקה, ביטוח לאומי ומס הכנסה · ${money(X.finalProfit/12)} לחודש`)}
-    </div>
-
     <div class="grid-2">
       <form id="ownerForm" class="card">
         <div class="card-h"><div><h2>הסטטוס שלי</h2><div class="sub">משפיע על נקודות הזיכוי ועל החישוב</div></div><button class="btn" type="submit">שמירה</button></div>
@@ -1408,8 +1413,25 @@ function viewDashboard(){
   const openedCamps = db.campaigns.filter(c => yearOf(c.date)===y && (!onlyMonths || onlyMonths.includes(Number(String(c.date).slice(5,7))))).length;
   const expected = S.profit + S.incomeForecast - S.forecast;
   const TX = taxCalc(y);
-  const taxPart = onlyMonths ? TX.totalPay/12 : TX.totalPay;
-  const finalProfit = (TX.patur ? S.profit : S.profitEx) - taxPart;
+  const part = v => onlyMonths ? v/12 : v;
+  const beforeTax = TX.patur ? S.profit : S.profitEx;
+  const vatPart = S.profit - beforeTax;
+  const blPart = part(TX.bl), itPart = part(TX.incomeTax);
+  const finalProfit = beforeTax - blPart - itPart;
+  const perMonth = v => onlyMonths ? '' : `<small>${money(v/12)} לחודש</small>`;
+  const step = (label, val, cls='', note='') => `<div class="flow-step ${cls}"><span>${label}</span><b>${money(val)}</b>${note}</div>`;
+  const flow = `
+    <div class="card">
+      <div class="card-h"><div><h2>מהרווח לרווח הסופי</h2><div class="sub">${periodLabel}${onlyMonths ? ' · ביטוח לאומי ומס הכנסה לפי חלק חודשי מהחישוב השנתי' : ''}</div></div>
+        <a class="btn ghost sm" href="#tax">פירוט מלא וסטטוס</a></div>
+      <div class="flow">
+        ${step('רווח נקי (כולל מע"מ)', S.profit, '', perMonth(S.profit))}
+        ${TX.patur ? '' : `<i class="flow-op">−</i>${step('מע"מ', vatPart, 'minus')}<i class="flow-op">=</i>${step('רווח לפני מס', beforeTax, 'mid', perMonth(beforeTax))}`}
+        <i class="flow-op">−</i>${step('ביטוח לאומי ובריאות', blPart, 'minus', perMonth(blPart))}
+        <i class="flow-op">−</i>${step('מס הכנסה', itPart, 'minus', perMonth(itPart))}
+        <i class="flow-op">=</i>${step('רווח סופי', finalProfit, finalProfit>=0 ? 'final' : 'final neg', perMonth(finalProfit))}
+      </div>
+    </div>`;
   const hasFc = S.forecast || S.incomeForecast;
 
   return `
@@ -1423,9 +1445,10 @@ function viewDashboard(){
         <div class="val-ex"><span>בהפחתת מע"מ</span><b class="${S.profitEx>=0?'pos':'neg'}">${money(S.profitEx)}</b></div>
         <div class="hint">${hasFc ? `צפוי אחרי התחזית: ${money(expected)}` : `שולי רווח ${pct(S.profit, S.income)}`}</div>
       </div>
-      ${kpi('רווח סופי', money(finalProfit), finalProfit>=0?'var(--teal)':'var(--rose)', `אחרי מע"מ, עמלת סליקה, ביטוח לאומי ומס הכנסה${onlyMonths ? ' · המס לפי חלק חודשי מהמס השנתי' : ''} · פירוט בלשונית "מסים וסטטוס"`)}
       ${kpi('תלמידים', num(S.students), 'var(--amber)', `${num(openedCamps)} קמפיינים נפתחו ב${periodLabel}`)}
     </div>
+
+    ${flow}
 
     <div class="card">
       <div class="card-h"><h2>פירוט הכנסות</h2><span class="sub">${periodLabel}</span></div>
