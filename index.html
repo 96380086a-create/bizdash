@@ -1445,7 +1445,7 @@ function viewDashboard(){
         <div class="val-ex"><span>בהפחתת מע"מ</span><b class="${S.profitEx>=0?'pos':'neg'}">${money(S.profitEx)}</b></div>
         <div class="hint">${hasFc ? `צפוי אחרי התחזית: ${money(expected)}` : `שולי רווח ${pct(S.profit, S.income)}`}</div>
       </div>
-      ${kpi('תלמידים', num(S.students), 'var(--amber)', `${num(openedCamps)} קמפיינים נפתחו ב${periodLabel}`)}
+      ${kpi('רווח סופי', money(finalProfit), finalProfit>=0?'var(--teal)':'var(--rose)', `אחרי מע"מ, ביטוח לאומי ומס הכנסה${onlyMonths ? '' : ` · ${money(finalProfit/12)} לחודש`}`)}
     </div>
 
     ${flow}
