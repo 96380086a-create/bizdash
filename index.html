@@ -447,7 +447,7 @@ function expenseRows(y){
       if (r.to && ym > r.to) continue;
       const amt = Number(r.amount)||0;
       rows.push({d:`${ym}-01`, ym, name:r.name, cat:r.category||'אחר', gross:amt, net:amt, ex:vatOff(amt, r.vat),
-                 group:'monthly', srcId:r.id, unit:amt, forecast: ym > thisMonth(), vat:!!r.vat});
+                 group:'monthly', srcId:r.id, unit:amt, forecast: false, vat:!!r.vat});
     }
   });
   db.annual.forEach(a => {
@@ -456,7 +456,7 @@ function expenseRows(y){
     for (let m=1; m<=12; m++){
       const ym = `${y}-${pad(m)}`;
       rows.push({d:`${ym}-01`, ym, name:a.name, cat:a.category||'אחר', gross:monthly, net:monthly, ex:vatOff(monthly, a.vat),
-                 group:'annual', srcId:a.id, unit:Number(a.amount)||0, forecast: ym > thisMonth(), vat:!!a.vat});
+                 group:'annual', srcId:a.id, unit:Number(a.amount)||0, forecast: false, vat:!!a.vat});
     }
   });
   db.expenses.forEach(e => {
@@ -490,7 +490,7 @@ function revenueRows(y){
       if (yy !== y) continue;
       const ym = `${yy}-${pad(mo)}`;
       rows.push({d:`${ym}-01`, ym, name:`${c.name} (חודש ${k+1} מתוך 6)`, cat:'קורסים', gross:share, net:share, ex:shareEx,
-                 group:'course', campaignId:c.id, forecast: ym > thisMonth(), inc:true});
+                 group:'course', campaignId:c.id, forecast: false, inc:true});
     }
   });
   db.sales.forEach(s => {
