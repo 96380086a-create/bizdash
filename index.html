@@ -222,6 +222,7 @@ select.btn-select option{background:#fff;color:var(--ink)}
 @media(max-width:1100px){ .flow-op{display:none} }
 .flow-2{margin-top:12px;padding-top:12px;border-top:1px dashed var(--line)}
 .flow-step.plus b{color:var(--teal)}
+.nowrap{white-space:nowrap}
 </style>
 </head>
 <body>
@@ -265,10 +266,10 @@ const MONTHS_HE = ['ינו','פבר','מרץ','אפר','מאי','יוני','יו
 const DEFAULT_CATS = ['שיווק ופרסום','תוכנה ושירותים','משרד ותפעול','משלוחים','חומרי קורס','שכר','ביטוח וחשבונאות','אחר'];
 const PAGES = {
   dashboard:'תמונת מצב', tracks:'רזה לנצח - תלמידים', campaigns:'רזה לנצח - קמפיינים',
-  income:'אטמוספירה - מכירות', products:'אטמוספירה - מוצרים', phone:'קורסים טלפוניים', recurring:'הוצאות קבועות', staff:'עובדים', tax:'מסים וסטטוס', reports:'דוחות', settings:'הגדרות וגיבוי'
+  income:'אטמוספירה - מכירות', products:'אטמוספירה - מוצרים', phone:'קורסים טלפוניים', recurring:'הוצאות קבועות', staff:'עובדים', tax:'מיסים וסטטוס', reports:'דוחות', settings:'הגדרות וגיבוי'
 };
 
-// Official 2026 figures (Israel Tax Authority / National Insurance). Editable in the "מסים וסטטוס" tab.
+// Official 2026 figures (Israel Tax Authority / National Insurance). Editable in the "מיסים וסטטוס" tab.
 function taxDefaults(){
   return {
     year: 2026,
@@ -280,11 +281,15 @@ function taxDefaults(){
     seReducedBl:4.47, seReducedHealth:3.23, seFullBl:12.83, seFullHealth:5.17,
     blReducedMonthly:7703, blMaxMonthly:51910, blMinMonthly:3442, blDeductPct:52,
     empReduced:4.51, empFull:7.6,
-    donationCreditPct:35, donationMin:207, donationCapPct:30, donationCapAbs:10354816
+    donationCreditPct:35, donationMin:207, donationCapPct:30, donationCapAbs:10354816,
+    // Self-employed pension and provident funds (sections 47, 45A, 17(5A), 32(14))
+    pensionIncomeCap:232800, pensionDeductPct:11, pensionCreditPct:5.5, pensionCreditPctDis:5, pensionCreditRate:35,
+    disabilityPct:3.5, studyIncomeCap:293397, studyPct:4.5,
+    avgWageMonthly:13769, mandLowPct:4.45, mandHighPct:12.55
   };
 }
 function ownerDefaults(){
-  return {businessType:'murshe', gender:'male', children:'', extraPoints:0, extraDeductions:0, extraCredits:0, advIncomeTax:0, advBl:0,
+  return {businessType:'murshe', gender:'male', children:'', extraPoints:0, extraDeductions:0, extraCredits:0,
           maaserPct:10, maaserBase:'final', maaserEligiblePct:100};
 }
 function emptyDb(){
@@ -295,7 +300,7 @@ function emptyDb(){
       feePct:1.1, owner:ownerDefaults(), tax:taxDefaults()
     },
     campaigns:[], tracks:[], products:[], sales:[], expenses:[],
-    recurring:[], annual:[], employees:[], worklog:[], phoneCourses:[], phoneSales:[]
+    recurring:[], annual:[], savings:[], employees:[], worklog:[], phoneCourses:[], phoneSales:[]
   };
 }
 /* ============ Shared storage (Supabase) ============ */
@@ -400,6 +405,8 @@ function migrate(){
   db.settings.tax.childFather = Object.assign(taxDefaults().childFather, db.settings.tax.childFather || {});
   db.settings.tax.childMother = Object.assign(taxDefaults().childMother, db.settings.tax.childMother || {});
   db.settings.owner = Object.assign(ownerDefaults(), db.settings.owner || {});
+  delete db.settings.owner.advIncomeTax; delete db.settings.owner.advBl;   // advance payments are not part of a profit and loss view
+  if (!Array.isArray(db.savings)) db.savings = [];
   if (db.settings.feePct === undefined) db.settings.feePct = 1.1;
   db.employees.forEach(e => { if (e.pensionPct === undefined) e.pensionPct = 12.5; if (e.studyPct === undefined) e.studyPct = 0; });
   // Older version stored per-student costs as "customer" scope; they become general expenses.
@@ -536,6 +543,42 @@ function expenseRows(y){
   return rows;
 }
 
+// Owner's pension and provident fund deposits. They are savings, not business expenses:
+// they come off the final profit, and lower the tax according to the law.
+const SAVING_TYPES = {
+  pension:'פנסיה / קופת גמל לקצבה',
+  study:'קרן השתלמות לעצמאי',
+  disability:'ביטוח אובדן כושר עבודה',
+  invest:'קופת גמל להשקעה',
+  other:'אחר (ללא הטבת מס)'
+};
+const savingType = s => SAVING_TYPES[s?.type] ? s.type : 'other';
+function savingBenefit(type){
+  const T = db.settings.tax;
+  if (type==='pension') return `ניכוי עד ${dec(T.pensionDeductPct)}% + זיכוי ${dec(T.pensionCreditRate)}% עד ${dec(T.pensionCreditPct)}%`;
+  if (type==='study') return `ניכוי עד ${dec(T.studyPct)}%, גם מביטוח לאומי`;
+  if (type==='disability') return `ניכוי עד ${dec(T.disabilityPct)}%`;
+  return 'ללא הטבת מס בהפקדה';
+}
+function depositRows(y){
+  const rows = [];
+  db.savings.forEach(s => {
+    for (let m=1; m<=12; m++){
+      const ym = `${y}-${pad(m)}`;
+      if (ym < (s.from||'0000-00')) continue;
+      if (s.to && ym > s.to) continue;
+      const amt = Number(s.amount)||0;
+      rows.push({d:`${ym}-01`, ym, name:s.name, type:savingType(s), net:amt, srcId:s.id, unit:amt});
+    }
+  });
+  return rows;
+}
+function depositTotals(rows){
+  const D = {pension:0, study:0, disability:0, invest:0, other:0, total:0};
+  rows.forEach(r => { D[r.type] += r.net; D.total += r.net; });
+  return D;
+}
+
 // Income for the snapshot: each campaign's final profit spread over 6 months from its opening month,
 // and product sales after the product's cost, shipping and packaging.
 function revenueRows(y){
@@ -584,7 +627,9 @@ function summary(y, onlyMonths){
   const students = db.campaigns.filter(c => yearOf(c.date)===y && inM(ymOf(c.date))).reduce((a,c)=>a+studentsOf(c.id),0);
   const unitsSold = db.sales.filter(s => yearOf(s.date)===y && inM(ymOf(s.date))).reduce((a,s)=>a+(Number(s.qty)||0),0);
   const profitEx = rv.reduce((a,r)=>a+r.ex,0) - ex.reduce((a,r)=>a+r.ex,0);
-  return {ex, fc, rv, rfc, income, expense, forecast, incomeForecast, profit:income-expense, profitEx, months, cats, students, unitsSold};
+  const dep = depositRows(y).filter(r => inM(r.ym));
+  return {ex, fc, rv, rfc, income, expense, forecast, incomeForecast, profit:income-expense, profitEx, months, cats, students, unitsSold,
+          dep, deposits: dep.reduce((a,r)=>a+r.net,0)};
 }
 
 // Every expense of a campaign, whatever its date: direct, per-student and per-track costs.
@@ -811,6 +856,25 @@ const SCHEMA = {
       {l:'לחודש', f:r=>`<span class="num">${money((Number(r.amount)||0)/12)}</span>`},
       {l:'שנה', f:r=>r.year},
       {l:'קטגוריה', f:r=>`<span class="badge">${esc(r.category)}</span>`}
+    ]
+  },
+  savings:{
+    label:'הפקדה לפנסיה או לקופה', newLabel:'הפקדה חדשה',
+    fields:[
+      {k:'name', l:'תיאור', t:'text', req:1, ph:'למשל: קרן פנסיה מקיפה'},
+      {k:'type', l:'סוג', t:'select', opts:()=>Object.entries(SAVING_TYPES), def:'pension'},
+      {k:'amount', l:'הפקדה חודשית', t:'number', req:1},
+      {k:'from', l:'מחודש', t:'month', req:1, def:thisMonth},
+      {k:'to', l:'עד חודש (ריק = ללא הגבלה)', t:'month'}
+    ],
+    beforeSave:d => { d.amount=Number(d.amount)||0; },
+    cols:[
+      {l:'תיאור', f:r=>esc(r.name)},
+      {l:'סוג', f:r=>`<span class="badge">${esc(SAVING_TYPES[savingType(r)])}</span>`},
+      {l:'הפקדה חודשית', f:r=>`<span class="num">${money(r.amount)}</span>`},
+      {l:'מחודש', f:r=>`<span class="nowrap">${esc(r.from)}</span>`},
+      {l:'עד', f:r=>`<span class="nowrap">${esc(r.to||'ללא הגבלה')}</span>`},
+      {l:'הטבת מס', f:r=>`<span class="sub">${savingBenefit(savingType(r))}</span>`}
     ]
   },
   campExp:{
@@ -1224,20 +1288,35 @@ function childPoints(age, gender){
 function childYears(){
   return String(db.settings.owner.children||'').split(/[\s,;]+/).map(Number).filter(n => n > 1900 && n < 2200);
 }
-function taxCalc(y){
+function taxCalc(y, noDeposits){
   const T = db.settings.tax, O = db.settings.owner, S = summary(y);
   const patur = O.businessType === 'patur';
   const profit = patur ? S.profit : S.profitEx;          // business profit without VAT
   const base0 = Math.max(0, profit);
+  // Pension and provident funds of a self-employed owner, by the 2026 rules:
+  // pension: deduction up to 11% of the qualifying income, then a 35% credit on up to 5.5% (5% when disability insurance is deducted);
+  // disability insurance: deduction up to 3.5%; study fund: deduction up to 4.5%, also off the national insurance income.
+  const D = depositTotals(noDeposits ? [] : depositRows(y));
+  const qual = Math.min(base0, T.pensionIncomeCap);
+  const penDed = Math.min(D.pension, qual * T.pensionDeductPct/100);
+  const disDed = Math.min(D.disability, base0 * T.disabilityPct/100);
+  const penCreditPct = disDed > 0 ? T.pensionCreditPctDis : T.pensionCreditPct;
+  const penCreditBase = Math.min(Math.max(0, D.pension - penDed), qual * penCreditPct/100);
+  const penCredit = penCreditBase * T.pensionCreditRate/100;
+  const studyDed = Math.min(D.study, Math.min(base0, T.studyIncomeCap) * T.studyPct/100);
+  const avgY = T.avgWageMonthly*12, half = avgY/2;
+  const mandatory = Math.min(base0, half)*T.mandLowPct/100 + Math.max(0, Math.min(base0, avgY) - half)*T.mandHighPct/100;
   // National insurance + health, annual, by the monthly tiers x 12, never below the minimum income
   const red = T.blReducedMonthly*12, max = T.blMaxMonthly*12, min = T.blMinMonthly*12;
-  const blBase = Math.min(Math.max(base0, min), max);
+  const blIncome = Math.max(0, base0 - studyDed);
+  const blBase = Math.min(Math.max(blIncome, min), max);
+  const blStudyCut = Math.min(Math.max(base0, min), max) - blBase;
   const redPart = Math.min(blBase, red), fullPart = Math.max(0, blBase - red);
   const blNat = redPart*T.seReducedBl/100 + fullPart*T.seFullBl/100;
   const blHealth = redPart*T.seReducedHealth/100 + fullPart*T.seFullHealth/100;
   const bl = blNat + blHealth;
   const blDeduct = blNat * T.blDeductPct/100;
-  const taxable = Math.max(0, base0 - blDeduct - (Number(O.extraDeductions)||0));
+  const taxable = Math.max(0, base0 - blDeduct - penDed - disDed - studyDed - (Number(O.extraDeductions)||0));
   let prev = 0, bracketTax = 0;
   const brackets = T.brackets.map(([top, rate]) => {
     const upper = Number(top) > 0 ? Number(top) : Infinity;
@@ -1251,21 +1330,43 @@ function taxCalc(y){
   const basePts = O.gender==='female' ? T.basePointsFemale : T.basePointsMale;
   const points = basePts + kids.reduce((a,k)=>a+k.pts,0) + (Number(O.extraPoints)||0);
   const credit = points * T.pointValue + (Number(O.extraCredits)||0);
-  const incomeTax = Math.max(0, bracketTax - credit) + surtax;
+  const incomeTax = Math.max(0, bracketTax - credit - penCredit) + surtax;
+  // Final profit: after income tax, national insurance and the deposits (the deposits are the owner's savings)
+  const afterTax = profit - incomeTax - bl;
+  const finalBefore = afterTax - D.total;
   // Ma'aser: from the final profit (or the profit before tax), and the section 46 credit on the part given to approved institutions
-  const finalBefore = profit - incomeTax - bl;
-  const maaserBase = O.maaserBase === 'beforeTax' ? profit : finalBefore;
+  const maaserBase = O.maaserBase === 'beforeTax' ? profit : O.maaserBase === 'beforeDeposits' ? afterTax : finalBefore;
   const maaser = Math.max(0, maaserBase) * (Number(O.maaserPct)||0)/100;
   const eligible = maaser * (Number(O.maaserEligiblePct)||0)/100;
   const eligibleCapped = eligible > T.donationMin ? Math.min(eligible, taxable * T.donationCapPct/100, T.donationCapAbs) : 0;
   const donationCredit = Math.min(eligibleCapped * T.donationCreditPct/100, incomeTax);
   const incomeTaxAfter = incomeTax - donationCredit;
   const totalPay = incomeTaxAfter + bl;
-  const advances = (Number(O.advIncomeTax)||0) + (Number(O.advBl)||0);
+  // What the deposits save in income tax and national insurance (before the donation credit)
+  const Z = (!noDeposits && D.total) ? taxCalc(y, true) : null;
+  const depositSaving = Z ? (Z.incomeTax + Z.bl) - (incomeTax + bl) : 0;
   return {y, S, profit, patur, blBase, redPart, fullPart, blNat, blHealth, bl, blDeduct, taxable, brackets, bracketTax, surtax,
-          kids, basePts, points, credit, incomeTax, incomeTaxAfter, totalPay, advances, balance: totalPay - advances,
+          kids, basePts, points, credit, incomeTax, incomeTaxAfter, totalPay,
+          D, blStudyCut, qual, penDed, disDed, penCreditPct, penCreditBase, penCredit, studyDed, mandatory, depositSaving, afterTax,
           finalProfit: finalBefore, maaser, eligible, eligibleCapped, donationCredit, finalAfter: finalBefore - maaser + donationCredit,
-          minApplied: base0 < min};
+          minApplied: blIncome < min};
+}
+
+function maaserBaseLabel(){
+  const b = db.settings.owner.maaserBase;
+  return b==='beforeTax' ? 'הרווח לפני מס' : b==='beforeDeposits' ? 'הרווח אחרי מסים (לפני ההפקדות)' : 'הרווח הסופי';
+}
+// Rows of the tax breakdown that describe the owner's deposits for the year
+function depositTaxRows(X, row){
+  const D = X.D, T = db.settings.tax;
+  if (!D.total && !X.mandatory) return '';
+  const short = Math.max(0, X.mandatory - D.pension);
+  return `<tr><td colspan="2" class="sec-cell">הפקדות לפנסיה וקופות (שנתי)</td></tr>
+    ${Object.keys(SAVING_TYPES).filter(k => D[k]).map(k => row(`${SAVING_TYPES[k]} · ${savingBenefit(k)}`, money(D[k]))).join('')}
+    ${D.total ? row('סה"כ הפקדות', money(D.total), 'sum-row') : ''}
+    ${D.total ? row('חיסכון במס הכנסה ובביטוח לאומי בזכות ההפקדות', `<b class="pos">${money(X.depositSaving)}</b>`) : ''}
+    ${X.mandatory ? row(`חובת הפקדה לפנסיה לעצמאי השנה (הערכה, ${dec(T.mandLowPct)}% ו-${dec(T.mandHighPct)}% עד השכר הממוצע)`, money(X.mandatory)) : ''}
+    ${short > 1 ? row('<span class="neg">ההפקדות לפנסיה נמוכות מהחובה ב-</span>', `<b class="neg">${money(short)}</b>`) : ''}`;
 }
 
 function viewTax(){
@@ -1292,18 +1393,17 @@ function viewTax(){
           <label>שנות לידה של הילדים (מופרדות בפסיק)<input name="children" value="${esc(O.children||'')}" placeholder="לדוגמה: 2012, 2015, 2019"></label>
           ${field('feePct','עמלת סליקת אשראי (%) על כל ההכנסות', db.settings.feePct)}
           ${field('extraPoints','נקודות זיכוי נוספות (תואר, יישוב מזכה וכו\')', O.extraPoints)}
-          ${field('extraDeductions','ניכויים נוספים מההכנסה, ₪ לשנה (פנסיה, קרן השתלמות)', O.extraDeductions)}
-          ${field('extraCredits','זיכויים נוספים, ₪ לשנה (פנסיה ועוד; בלי המעשר)', O.extraCredits)}
+          ${field('extraDeductions','ניכויים נוספים מההכנסה, ₪ לשנה (בלי ההפקדות לפנסיה וקופות)', O.extraDeductions)}
+          ${field('extraCredits','זיכויים נוספים, ₪ לשנה (בלי המעשר ובלי ההפקדות לפנסיה)', O.extraCredits)}
           ${field('maaserPct','מעשר לצדקה (%)', O.maaserPct)}
           <label>המעשר מחושב מ...<select name="maaserBase">
-            <option value="final" ${O.maaserBase!=='beforeTax'?'selected':''}>הרווח הסופי (אחרי מס הכנסה וביטוח לאומי)</option>
+            <option value="final" ${!['beforeTax','beforeDeposits'].includes(O.maaserBase)?'selected':''}>הרווח הסופי (אחרי מסים והפקדות)</option>
+            <option value="beforeDeposits" ${O.maaserBase==='beforeDeposits'?'selected':''}>אחרי מסים, לפני ההפקדות לפנסיה</option>
             <option value="beforeTax" ${O.maaserBase==='beforeTax'?'selected':''}>הרווח לפני מס</option>
           </select></label>
           ${field('maaserEligiblePct','חלק מהמעשר שניתן למוסדות עם אישור סעיף 46 (%)', O.maaserEligiblePct)}
-          ${field('advIncomeTax','מקדמות מס הכנסה ששולמו השנה, ₪', O.advIncomeTax)}
-          ${field('advBl','מקדמות ביטוח לאומי ששולמו השנה, ₪', O.advBl)}
         </div>
-        <p class="sub" style="margin-top:12px">את הסכומים של ניכויים וזיכויים נוספים כדאי לקבל מרואה החשבון. החישוב הוא הערכה ואינו מחליף ייעוץ מקצועי. זיכוי סעיף 46 ניתן רק על תרומות למוסדות עם אישור בתוקף.</p>
+        <p class="sub" style="margin-top:12px">ההפקדות לפנסיה, לקרן השתלמות ולקופות גמל נרשמות בלשונית "הוצאות קבועות", וההטבות שלהן מחושבות כאן אוטומטית. את הסכומים של ניכויים וזיכויים נוספים כדאי לקבל מרואה החשבון. החישוב הוא הערכה ואינו מחליף ייעוץ מקצועי. זיכוי סעיף 46 ניתן רק על תרומות למוסדות עם אישור בתוקף.</p>
       </form>
 
       <div class="card">
@@ -1311,6 +1411,7 @@ function viewTax(){
         <div class="table-wrap"><table class="tbl detail-tbl"><tbody>
           ${row(X.patur ? 'רווח העסק' : 'רווח העסק (בהפחתת מע"מ)', money(X.profit), 'sum-row')}
           <tr><td colspan="2" class="sec-cell">ביטוח לאומי ובריאות (עצמאי)</td></tr>
+          ${X.blStudyCut > 0 ? row('ההפקדה לקרן השתלמות מקטינה את ההכנסה לביטוח לאומי', '−' + money(X.blStudyCut)) : ''}
           ${X.minApplied ? row(`הכנסה נמוכה מהמינימום: החישוב לפי הכנסה מזערית של ${money(T.blMinMonthly)} לחודש`, money(X.blBase)) : ''}
           ${row(`מדרגה מופחתת: ${money(X.redPart)} × ${dec(T.seReducedBl + T.seReducedHealth)}%`, money(X.redPart*(T.seReducedBl+T.seReducedHealth)/100))}
           ${row(`מדרגה מלאה: ${money(X.fullPart)} × ${dec(T.seFullBl + T.seFullHealth)}%`, money(X.fullPart*(T.seFullBl+T.seFullHealth)/100))}
@@ -1318,6 +1419,9 @@ function viewTax(){
           ${row('סה"כ ביטוח לאומי ובריאות', money(X.bl), 'sum-row')}
           <tr><td colspan="2" class="sec-cell">מס הכנסה</td></tr>
           ${row(`ניכוי ${dec(T.blDeductPct)}% מדמי הביטוח הלאומי (בלי בריאות)`, '−' + money(X.blDeduct))}
+          ${X.penDed ? row(`ניכוי הפקדה לפנסיה (עד ${dec(T.pensionDeductPct)}% מהכנסה מזכה של ${money(X.qual)})`, '−' + money(X.penDed)) : ''}
+          ${X.disDed ? row(`ניכוי ביטוח אובדן כושר עבודה (עד ${dec(T.disabilityPct)}% מההכנסה)`, '−' + money(X.disDed)) : ''}
+          ${X.studyDed ? row(`ניכוי קרן השתלמות (עד ${dec(T.studyPct)}% מהכנסה של עד ${money(T.studyIncomeCap)})`, '−' + money(X.studyDed)) : ''}
           ${Number(O.extraDeductions) ? row('ניכויים נוספים', '−' + money(O.extraDeductions)) : ''}
           ${row('הכנסה חייבת במס', money(X.taxable), 'sum-row')}
           ${X.brackets.filter(b => b.part > 0).map(b => row(`${rng(b.from, b.to)} × ${dec(b.rate)}%`, money(b.tax))).join('')}
@@ -1327,9 +1431,11 @@ function viewTax(){
           ${kidsRows}
           ${Number(O.extraPoints) ? row('נקודות זיכוי נוספות', `${dec(O.extraPoints)} נק'`) : ''}
           ${row(`סה"כ ${dec(X.points)} נקודות × ${money(T.pointValue)}${Number(O.extraCredits) ? ' + זיכויים נוספים' : ''}`, '−' + money(X.credit))}
+          ${X.penCredit ? row(`זיכוי פנסיה: ${dec(T.pensionCreditRate)}% על הפקדה של ${money(X.penCreditBase)} (עד ${dec(X.penCreditPct)}% מההכנסה המזכה)`, '−' + money(X.penCredit)) : ''}
           ${row('מס הכנסה לפני זיכוי תרומות', money(X.incomeTax), 'sum-row')}
+          ${depositTaxRows(X, row)}
           <tr><td colspan="2" class="sec-cell">מעשר וזיכוי סעיף 46</td></tr>
-          ${row(`מעשר ${dec(O.maaserPct)}% מ${O.maaserBase==='beforeTax' ? 'הרווח לפני מס' : 'הרווח הסופי'}`, money(X.maaser))}
+          ${row(`מעשר ${dec(O.maaserPct)}% מ${maaserBaseLabel()}`, money(X.maaser))}
           ${row(`למוסדות עם אישור סעיף 46 (${dec(O.maaserEligiblePct)}%)`, money(X.eligible))}
           ${X.eligible && !X.eligibleCapped ? row(`לא מגיע זיכוי: הסכום צריך להיות מעל ${money(T.donationMin)}`, '') : ''}
           ${X.eligibleCapped && X.eligibleCapped < X.eligible ? row(`תקרה: עד ${dec(T.donationCapPct)}% מההכנסה החייבת`, money(X.eligibleCapped)) : ''}
@@ -1338,8 +1444,8 @@ function viewTax(){
           <tr><td colspan="2" class="sec-cell">סיכום</td></tr>
           ${row('סה"כ מס הכנסה וביטוח לאומי לשנה', money(X.totalPay), 'sum-row')}
           ${row('לחודש בממוצע', money(X.totalPay/12))}
-          ${X.advances ? row('מקדמות ששולמו', '−' + money(X.advances)) : ''}
-          ${X.advances ? row(X.balance >= 0 ? 'יתרה לתשלום' : 'צפוי החזר', money(Math.abs(X.balance)), 'sum-row') : ''}
+          ${X.D.total ? row('רווח אחרי מסים', money(X.afterTax)) : ''}
+          ${X.D.total ? row('הפקדות לפנסיה וקופות (חיסכון שלך)', '−' + money(X.D.total)) : ''}
           ${row('רווח סופי לפני צדקה', `<b class="${X.finalProfit>=0?'pos':'neg'}">${money(X.finalProfit)}</b>`, 'sum-row')}
           ${row('רווח סופי אחרי צדקה (פחות המעשר, ועוד הזיכוי ממס)', `<b class="${X.finalAfter>=0?'pos':'neg'}">${money(X.finalAfter)}</b>`, 'sum-row')}
         </tbody></table></div>
@@ -1385,6 +1491,20 @@ function viewTax(){
         ${field('donationCapPct','תקרה: % מההכנסה החייבת', T.donationCapPct)}
         ${field('donationCapAbs','תקרה: ₪', T.donationCapAbs, 1)}
       </div>
+      <h3 class="sec-title">פנסיה וקופות גמל לעצמאי</h3>
+      <div class="form-grid">
+        ${field('pensionIncomeCap','הכנסה מזכה מרבית לפנסיה ₪ לשנה', T.pensionIncomeCap, 1)}
+        ${field('pensionDeductPct','פנסיה: ניכוי עד % מההכנסה המזכה', T.pensionDeductPct)}
+        ${field('pensionCreditPct','פנסיה: זיכוי על עד % מההכנסה המזכה', T.pensionCreditPct)}
+        ${field('pensionCreditPctDis','כנ"ל כשיש ניכוי אובדן כושר עבודה %', T.pensionCreditPctDis)}
+        ${field('pensionCreditRate','פנסיה: שיעור הזיכוי %', T.pensionCreditRate)}
+        ${field('disabilityPct','אובדן כושר עבודה: ניכוי עד % מההכנסה', T.disabilityPct)}
+        ${field('studyIncomeCap','קרן השתלמות: הכנסה מרבית ₪ לשנה', T.studyIncomeCap, 1)}
+        ${field('studyPct','קרן השתלמות: ניכוי עד %', T.studyPct)}
+        ${field('avgWageMonthly','שכר ממוצע במשק ₪ לחודש (לחובת הפנסיה)', T.avgWageMonthly, 1)}
+        ${field('mandLowPct','חובת פנסיה: עד מחצית השכר הממוצע %', T.mandLowPct)}
+        ${field('mandHighPct','חובת פנסיה: עד השכר הממוצע %', T.mandHighPct)}
+      </div>
       <div class="btn-row" style="margin-top:14px"><button class="btn ghost" type="button" data-act="tax-reset">החזרת שיעורי 2026 הרשמיים</button></div>
     </form>`;
 }
@@ -1392,7 +1512,7 @@ function saveOwner(form){
   const g = n => form.querySelector(`[name="${n}"]`).value;
   const O = db.settings.owner;
   O.businessType = g('businessType'); O.gender = g('gender'); O.children = g('children').trim();
-  ['extraPoints','extraDeductions','extraCredits','advIncomeTax','advBl','maaserPct','maaserEligiblePct'].forEach(k => O[k] = Number(g(k)) || 0);
+  ['extraPoints','extraDeductions','extraCredits','maaserPct','maaserEligiblePct'].forEach(k => O[k] = Number(g(k)) || 0);
   O.maaserBase = g('maaserBase');
   db.settings.feePct = Math.max(0, Number(g('feePct')) || 0);
   save(); render(); toast('הסטטוס נשמר');
@@ -1401,7 +1521,9 @@ function saveRates(form){
   const g = n => Number(form.querySelector(`[name="${n}"]`).value) || 0;
   const T = db.settings.tax;
   ['year','pointValue','basePointsMale','basePointsFemale','surtaxThreshold','surtaxRate','blReducedMonthly','blMaxMonthly','blMinMonthly','blDeductPct',
-   'seReducedBl','seReducedHealth','seFullBl','seFullHealth','empReduced','empFull','donationCreditPct','donationMin','donationCapPct','donationCapAbs'].forEach(k => T[k] = g(k));
+   'seReducedBl','seReducedHealth','seFullBl','seFullHealth','empReduced','empFull','donationCreditPct','donationMin','donationCapPct','donationCapAbs',
+   'pensionIncomeCap','pensionDeductPct','pensionCreditPct','pensionCreditPctDis','pensionCreditRate','disabilityPct','studyIncomeCap','studyPct',
+   'avgWageMonthly','mandLowPct','mandHighPct'].forEach(k => T[k] = g(k));
   T.brackets = T.brackets.map((b, i) => [g('bTop'+i), g('bRate'+i)]);
   Object.keys(T.childFather).forEach(k => { T.childFather[k] = g('cf_'+k); T.childMother[k] = g('cm_'+k); });
   save(); render(); toast('השיעורים נשמרו');
@@ -1487,6 +1609,19 @@ function expenseDetail(S){
     + `<div class="grand-total"><span>סה"כ הוצאות</span><b>${money(S.expense)}</b>${S.forecast ? `<span class="sub">תחזית לחודשים הבאים: ${money(S.forecast)}</span>` : ''}</div>`;
 }
 
+function depositDetail(S, TX){
+  const m = {};
+  S.dep.forEach(r => {
+    const o = m[r.srcId] || (m[r.srcId] = {name:r.name, type:r.type, unit:r.unit, months:0, total:0});
+    o.months++; o.total += r.net;
+  });
+  const list = Object.values(m).sort((a,b)=>b.total-a.total);
+  return detailTable('הפקדות בתקופה', ['הפקדה','סוג','הטבת מס','הפקדה חודשית','חודשים בתקופה','סה"כ בתקופה'], ['t','t','t','m','n','m'],
+      list.map(o => [esc(o.name), `<span class="badge">${esc(SAVING_TYPES[o.type])}</span>`, `<span class="sub">${savingBenefit(o.type)}</span>`, o.unit, o.months, o.total]),
+      'סה"כ הפקדות', [S.deposits])
+    + `<div class="grand-total"><span>חיסכון במס הכנסה ובביטוח לאומי בזכות ההפקדות (שנת ${TX.y})</span><b>${money(TX.depositSaving)}</b><span class="sub">פירוט מלא בלשונית "מיסים וסטטוס"</span></div>`;
+}
+
 /* ============ Views ============ */
 function viewDashboard(){
   const y = state.year;
@@ -1506,8 +1641,8 @@ function viewDashboard(){
   const part = v => onlyMonths ? v/12 : v;
   const beforeTax = TX.patur ? S.profit : S.profitEx;
   const vatPart = S.profit - beforeTax;
-  const blPart = part(TX.bl), itPart = part(TX.incomeTax);
-  const finalProfit = beforeTax - blPart - itPart;
+  const blPart = part(TX.bl), itPart = part(TX.incomeTax), depPart = S.deposits;
+  const finalProfit = beforeTax - blPart - itPart - depPart;
   const maaserPart = part(TX.maaser), creditPart = part(TX.donationCredit);
   const finalAfter = finalProfit - maaserPart + creditPart;
   const perMonth = v => onlyMonths ? '' : `<small>${money(v/12)} לחודש</small>`;
@@ -1521,6 +1656,7 @@ function viewDashboard(){
         ${TX.patur ? '' : `<i class="flow-op">−</i>${step('מע"מ', vatPart, 'minus')}<i class="flow-op">=</i>${step('רווח לפני מס', beforeTax, 'mid', perMonth(beforeTax))}`}
         <i class="flow-op">−</i>${step('ביטוח לאומי ובריאות', blPart, 'minus', perMonth(blPart))}
         <i class="flow-op">−</i>${step('מס הכנסה', itPart, 'minus', perMonth(itPart))}
+        ${depPart ? `<i class="flow-op">−</i>${step('הפקדות לפנסיה וקופות', depPart, 'minus', perMonth(depPart))}` : ''}
         <i class="flow-op">=</i>${step('רווח סופי לפני צדקה', finalProfit, finalProfit>=0 ? 'final' : 'final neg', perMonth(finalProfit))}
       </div>
       <div class="flow flow-2">
@@ -1546,14 +1682,14 @@ function viewDashboard(){
       <div class="kpi" style="--c:${finalProfit>=0?'var(--teal)':'var(--rose)'}">
         <div class="label">רווח סופי</div>
         <div class="val">${money(finalProfit)}</div>
-        <div class="val2">לפני צדקה · אחרי מע"מ, ביטוח לאומי ומס הכנסה</div>
+        <div class="val2">לפני צדקה · אחרי מע"מ, ביטוח לאומי ומס הכנסה${depPart ? ' והפקדות לפנסיה' : ''}</div>
         <div class="val-ex"><span>אחרי צדקה</span><b class="${finalAfter>=0?'pos':'neg'}">${money(finalAfter)}</b></div>
         <div class="hint">מעשר ${money(maaserPart)}, זיכוי ממס ${money(creditPart)}</div>
       </div>
       <div class="kpi" style="--c:var(--amber)">
         <div class="label">צדקה לתת</div>
         <div class="val">${money(maaserPart)}</div>
-        <div class="val2">מעשר ${dec(db.settings.owner.maaserPct)}% מ${db.settings.owner.maaserBase==='beforeTax' ? 'הרווח לפני מס' : 'הרווח הסופי'}</div>
+        <div class="val2">מעשר ${dec(db.settings.owner.maaserPct)}% מ${maaserBaseLabel()}</div>
         ${onlyMonths ? '' : `<div class="val-ex"><span>בממוצע לחודש</span><b>${money(maaserPart/12)}</b></div>`}
         <div class="hint">יחזור כזיכוי ממס: ${money(creditPart)}</div>
       </div>
@@ -1570,6 +1706,12 @@ function viewDashboard(){
       <div class="card-h"><h2>פירוט הוצאות</h2><span class="sub">${periodLabel}</span></div>
       ${expenseDetail(S)}
     </div>
+
+    ${db.savings.length ? `<div class="card">
+      <div class="card-h"><div><h2>הפקדות לפנסיה וקופות</h2><div class="sub">${periodLabel} · חיסכון של בעל העסק, לא הוצאה של העסק. יורד מהרווח הסופי, והמס מחושב אחרי ההטבות.</div></div>
+        <a class="btn ghost sm" href="#recurring">עריכת ההפקדות</a></div>
+      ${depositDetail(S, TX)}
+    </div>` : ''}
 
     <div class="grid-2">
       <div class="card">
@@ -1702,6 +1844,7 @@ function viewRecurring(){
   const isGeneral = e => e.scope!=='campaign' && e.scope!=='perStudent';
   return sectionFor('recurring', 'הוצאות חודשיות קבועות', 'מופיעות אוטומטית בכל חודש בטווח שהוגדר.')
        + sectionFor('annual', 'הוצאות שנתיות קבועות', 'מתחלקות אוטומטית ל-12 חודשים.')
+       + sectionFor('savings', 'פנסיה, קרן השתלמות וקופות גמל', 'הפקדות חודשיות של בעל העסק. הן חיסכון ולא הוצאה של העסק: יורדות מהרווח הסופי בתמונת המצב, ומפחיתות את המס לפי החוק.')
        + sectionFor('genExp', 'הוצאות כלליות', 'הוצאות חד־פעמיות של העסק. הוצאות קמפיין נמצאות בלשונית "רזה לנצח - קמפיינים", והוצאות לתלמיד בלשונית "רזה לנצח - תלמידים".', search, isGeneral);
 }
 
@@ -1807,6 +1950,14 @@ function demoDb(){
         d.phoneSales.push({id:`ps${y}${m}${i}`, month:`${y}-${String(m).padStart(2,'0')}`, date:`${y}-${String(m).padStart(2,'0')}-01`, courseId:id, qty, price});
       });
     }
+  }
+  if (!d.savings.length){
+    d.savings = [
+      {id:'sv1', name:'קרן פנסיה מקיפה', type:'pension', amount:2400, from:'2025-01', to:''},
+      {id:'sv2', name:'קרן השתלמות לעצמאי', type:'study', amount:1100, from:'2025-01', to:''},
+      {id:'sv3', name:'ביטוח אובדן כושר עבודה', type:'disability', amount:320, from:'2025-01', to:''},
+      {id:'sv4', name:'קופת גמל להשקעה', type:'invest', amount:500, from:'2026-01', to:''}
+    ];
   }
   return d;
 }
