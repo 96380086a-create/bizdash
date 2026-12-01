@@ -264,8 +264,8 @@ const STORAGE_KEY = 'bizdash.v1';
 const MONTHS_HE = ['ינו','פבר','מרץ','אפר','מאי','יוני','יולי','אוג','ספט','אוק','נוב','דצמ'];
 const DEFAULT_CATS = ['שיווק ופרסום','תוכנה ושירותים','משרד ותפעול','משלוחים','חומרי קורס','שכר','ביטוח וחשבונאות','אחר'];
 const PAGES = {
-  dashboard:'תמונת מצב', tracks:'קורס רזה לנצח - מסלולים ותלמידים', campaigns:'קורס רזה לנצח - קמפיינים',
-  phone:'קורסים טלפוניים', income:'אטמוספירה - מכירות', products:'אטמוספירה - מוצרים', recurring:'הוצאות קבועות', staff:'עובדים', tax:'מסים וסטטוס', reports:'דוחות', settings:'הגדרות וגיבוי'
+  dashboard:'תמונת מצב', tracks:'רזה לנצח - מסלולים ותלמידים', campaigns:'רזה לנצח - קמפיינים',
+  income:'אטמוספירה - מכירות', products:'אטמוספירה - מוצרים', phone:'קורסים טלפוניים', recurring:'הוצאות קבועות', staff:'עובדים', tax:'מסים וסטטוס', reports:'דוחות', settings:'הגדרות וגיבוי'
 };
 
 // Official 2026 figures (Israel Tax Authority / National Insurance). Editable in the "מסים וסטטוס" tab.
@@ -1534,7 +1534,7 @@ function viewDashboard(){
 
   return `
     <div class="kpis">
-      ${kpi('הכנסות מקורסים ומוצרים', money(S.income), 'var(--teal)', `קורס רזה לנצח, קורסים טלפוניים ומוצרים, אחרי ההוצאות שלהם${S.incomeForecast ? ` · תחזית לחודשים הבאים: ${money(S.incomeForecast)}` : ''}`)}
+      ${kpi('הכנסות מקורסים ומוצרים', money(S.income), 'var(--teal)', `רזה לנצח, קורסים טלפוניים ומוצרים, אחרי ההוצאות שלהם${S.incomeForecast ? ` · תחזית לחודשים הבאים: ${money(S.incomeForecast)}` : ''}`)}
       ${kpi('הוצאות קבועות ושכר', money(S.expense), 'var(--rose)', `חודשיות, שנתיות, כלליות ועובדים${S.forecast ? ` · תחזית לחודשים הבאים: ${money(S.forecast)}` : ''}`)}
       <div class="kpi" style="--c:${S.profit>=0?'var(--teal)':'var(--rose)'}">
         <div class="label">רווח נקי</div>
@@ -1591,7 +1591,7 @@ function viewDashboard(){
 
     <div class="card">
       <div class="card-h"><h2>קמפיינים</h2><span class="sub">התוצאה המלאה של כל קמפיין שנפתח בשנת ${y}</span></div>
-      ${cs.length ? `<div class="grid-3">${cs.map(campCard).join('')}</div>` : '<div class="empty">אין קמפיינים לשנה זו. הוסיפו קמפיין בלשונית "קורס רזה לנצח - קמפיינים".</div>'}
+      ${cs.length ? `<div class="grid-3">${cs.map(campCard).join('')}</div>` : '<div class="empty">אין קמפיינים לשנה זו. הוסיפו קמפיין בלשונית "רזה לנצח - קמפיינים".</div>'}
     </div>
 
     <div class="card">
@@ -1681,7 +1681,7 @@ function viewCampaigns(){
   const studentsN = selTracks.reduce((a,t)=>a+(Number(t.students)||0),0);
   const footer = n => `<tr class="sum-row"><td colspan="${n-2}">סה"כ הוצאות קמפיין</td><td><span class="num">${money(expTotal)}</span></td><td></td></tr>
     <tr class="sum-row"><td colspan="${n-2}">סה"כ הכנסות ממסלולי הקורס (${num(studentsN)} תלמידים${sel ? '' : ', כל הקמפיינים'})</td><td><span class="num">${money(tracksGross)}</span></td><td></td></tr>`;
-  const expSub = sel ? `הוצאות של ${esc(sel.name)} שלא תלויות במספר התלמידים. הוצאות לתלמיד נמצאות בלשונית "קורס רזה לנצח - מסלולים ותלמידים".`
+  const expSub = sel ? `הוצאות של ${esc(sel.name)} שלא תלויות במספר התלמידים. הוצאות לתלמיד נמצאות בלשונית "רזה לנצח - מסלולים ותלמידים".`
                      : 'הוצאות של כל הקמפיינים שלא תלויות במספר התלמידים. בחרו קמפיין בראש העמוד כדי לראות רק את ההוצאות שלו.';
   return detail
     + sectionFor('campExp', 'הוצאות קמפיין', expSub, '', inSel, byCampaignThen((a,b) => String(b.date).localeCompare(String(a.date))), sel ? {campaignId:sel.id} : null, footer)
@@ -1702,7 +1702,7 @@ function viewRecurring(){
   const isGeneral = e => e.scope!=='campaign' && e.scope!=='perStudent';
   return sectionFor('recurring', 'הוצאות חודשיות קבועות', 'מופיעות אוטומטית בכל חודש בטווח שהוגדר.')
        + sectionFor('annual', 'הוצאות שנתיות קבועות', 'מתחלקות אוטומטית ל-12 חודשים.')
-       + sectionFor('genExp', 'הוצאות כלליות', 'הוצאות חד־פעמיות של העסק. הוצאות קמפיין נמצאות בלשונית "קורס רזה לנצח - קמפיינים", והוצאות לתלמיד בלשונית "קורס רזה לנצח - מסלולים ותלמידים".', search, isGeneral);
+       + sectionFor('genExp', 'הוצאות כלליות', 'הוצאות חד־פעמיות של העסק. הוצאות קמפיין נמצאות בלשונית "רזה לנצח - קמפיינים", והוצאות לתלמיד בלשונית "רזה לנצח - מסלולים ותלמידים".', search, isGeneral);
 }
 
 function viewStaff(){
