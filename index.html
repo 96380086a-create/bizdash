@@ -223,6 +223,9 @@ select.btn-select option{background:#fff;color:var(--ink)}
 .flow-2{margin-top:12px;padding-top:12px;border-top:1px dashed var(--line)}
 .flow-step.plus b{color:var(--teal)}
 .nowrap{white-space:nowrap}
+/* Snapshot: six cards in two rows of three, one row on wide screens */
+@media(min-width:901px){ .kpis.kpis-six{grid-template-columns:repeat(3,minmax(0,1fr))} }
+@media(min-width:1800px){ .kpis.kpis-six{grid-template-columns:repeat(6,minmax(0,1fr))} }
 </style>
 </head>
 <body>
@@ -1629,7 +1632,6 @@ function viewDashboard(){
   const S = summary(y, onlyMonths);
   const SA = onlyMonths ? summary(y) : S;
   const periodLabel = onlyMonths ? `${MONTH_NAMES[onlyMonths[0]-1]} ${y}` : `שנת ${y}`;
-  const cs = campaignStats(y);
   const cats = Object.entries(S.cats).sort((a,b)=>b[1]-a[1]);
   const maxCat = cats[0] ? cats[0][1] : 1;
   const recent = [...S.rv, ...S.ex]
@@ -1669,7 +1671,7 @@ function viewDashboard(){
   const hasFc = S.forecast || S.incomeForecast;
 
   return `
-    <div class="kpis">
+    <div class="kpis kpis-six">
       ${kpi('הכנסות מקורסים ומוצרים', money(S.income), 'var(--teal)', `רזה לנצח, קורסים טלפוניים ומוצרים, אחרי ההוצאות שלהם${S.incomeForecast ? ` · תחזית לחודשים הבאים: ${money(S.incomeForecast)}` : ''}`)}
       ${kpi('הוצאות קבועות ושכר', money(S.expense), 'var(--rose)', `חודשיות, שנתיות, כלליות ועובדים${S.forecast ? ` · תחזית לחודשים הבאים: ${money(S.forecast)}` : ''}`)}
       <div class="kpi" style="--c:${S.profit>=0?'var(--teal)':'var(--rose)'}">
@@ -1680,10 +1682,17 @@ function viewDashboard(){
         <div class="hint">${hasFc ? `צפוי אחרי התחזית: ${money(expected)}` : `שולי רווח ${pct(S.profit, S.income)}`}</div>
       </div>
       <div class="kpi" style="--c:${finalProfit>=0?'var(--teal)':'var(--rose)'}">
-        <div class="label">רווח סופי</div>
+        <div class="label">רווח סופי לפני צדקה</div>
         <div class="val">${money(finalProfit)}</div>
-        <div class="val2">לפני צדקה · אחרי מע"מ, ביטוח לאומי ומס הכנסה${depPart ? ' והפקדות לפנסיה' : ''}</div>
-        <div class="val-ex"><span>אחרי צדקה</span><b class="${finalAfter>=0?'pos':'neg'}">${money(finalAfter)}</b></div>
+        <div class="val2">אחרי מע"מ, ביטוח לאומי ומס הכנסה${depPart ? ' והפקדות לפנסיה' : ''}</div>
+        ${onlyMonths ? '' : `<div class="val-ex"><span>בממוצע לחודש</span><b class="${finalProfit>=0?'pos':'neg'}">${money(finalProfit/12)}</b></div>`}
+        <div class="hint">ביטוח לאומי ${money(blPart)}, מס הכנסה ${money(itPart)}</div>
+      </div>
+      <div class="kpi" style="--c:${finalAfter>=0?'var(--teal)':'var(--rose)'}">
+        <div class="label">רווח סופי אחרי צדקה</div>
+        <div class="val">${money(finalAfter)}</div>
+        <div class="val2">אחרי המעשר, ועוד הזיכוי ממס על התרומות</div>
+        ${onlyMonths ? '' : `<div class="val-ex"><span>בממוצע לחודש</span><b class="${finalAfter>=0?'pos':'neg'}">${money(finalAfter/12)}</b></div>`}
         <div class="hint">מעשר ${money(maaserPart)}, זיכוי ממס ${money(creditPart)}</div>
       </div>
       <div class="kpi" style="--c:var(--amber)">
@@ -1729,11 +1738,6 @@ function viewDashboard(){
             <b>${money(v)}</b>
           </div>`).join('') : '<div class="empty">אין הוצאות בתקופה זו</div>'}
       </div>
-    </div>
-
-    <div class="card">
-      <div class="card-h"><h2>קמפיינים</h2><span class="sub">התוצאה המלאה של כל קמפיין שנפתח בשנת ${y}</span></div>
-      ${cs.length ? `<div class="grid-3">${cs.map(campCard).join('')}</div>` : '<div class="empty">אין קמפיינים לשנה זו. הוסיפו קמפיין בלשונית "רזה לנצח - קמפיינים".</div>'}
     </div>
 
     <div class="card">
