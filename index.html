@@ -306,6 +306,40 @@ function emptyDb(){
     recurring:[], annual:[], savings:[], employees:[], worklog:[], phoneCourses:[], phoneSales:[]
   };
 }
+/* ============ Version & updates ============ */
+// Raise APP_VERSION with every release uploaded to GitHub: the "check updates" button compares it with the live copy.
+const APP_VERSION = '1.0.0';
+const UPDATE_PAGE = 'https://96380086a-create.github.io/bizdash/index.html';
+const isDesktop = () => !!window.bizdashDesktop;
+function versionOf(html){ const m = /const APP_VERSION = '([\d.]+)'/.exec(html || ''); return m ? m[1] : null; }
+function isNewer(a, b){
+  const pa = String(a).split('.').map(Number), pb = String(b).split('.').map(Number);
+  for (let i = 0; i < Math.max(pa.length, pb.length); i++){ const x = pa[i]||0, y = pb[i]||0; if (x !== y) return x > y; }
+  return false;
+}
+async function checkUpdates(btn){
+  const label = btn.textContent; btn.disabled = true; btn.textContent = 'בודק...';
+  const fail = () => toast('לא הצלחנו לבדוק עדכונים. בדקו את החיבור לאינטרנט ונסו שוב.');
+  try {
+    if (isDesktop()){
+      const r = await window.bizdashDesktop.checkUpdate();
+      if (!r || !r.ok) return fail();
+      if (!r.available) return toast(`התוכנה מעודכנת (גרסה ${APP_VERSION})`);
+      if (!confirm(`נמצאה גרסה חדשה: ${r.latest} (הגרסה שלך: ${APP_VERSION}).\nלעדכן עכשיו? הנתונים לא משתנים.`)) return;
+      const ok = await window.bizdashDesktop.installUpdate();   // on success the window reloads with the new version
+      if (!ok) toast('העדכון נכשל. נסו שוב מאוחר יותר.');
+    } else {
+      const res = await fetch(UPDATE_PAGE + '?t=' + Date.now(), {cache:'no-store'});
+      const latest = res.ok ? versionOf(await res.text()) : null;
+      if (!latest) return fail();
+      if (!isNewer(latest, APP_VERSION)) return toast(`האתר מעודכן (גרסה ${APP_VERSION})`);
+      toast(`נמצאה גרסה ${latest}. טוען אותה...`);
+      setTimeout(() => location.replace(location.pathname + '?v=' + latest + location.hash), 700);
+    }
+  } catch (e) { fail(); }
+  finally { btn.disabled = false; btn.textContent = label; }
+}
+
 /* ============ Shared storage (Supabase) ============ */
 const SB_URL = 'https://bczzlvfidtqlvoaushfx.supabase.co';
 const SB_KEY = 'sb_publishable_Zfc43osEgOEGFzzsNA0VaQ_OPg8Xy8B';
@@ -1888,6 +1922,16 @@ function viewSettings(){
         <button class="btn danger" data-act="reset" type="button">איפוס כל הנתונים</button>
         <button class="btn ghost" data-act="logout" type="button">התנתקות מהחשבון</button>
       </div>
+    </div>
+
+    <div class="card">
+      <div class="card-h">
+        <div><h2>גרסה ועדכונים</h2><div class="sub">גרסה נוכחית: ${APP_VERSION}, ${isDesktop() ? 'תוכנה מותקנת במחשב' : 'אתר'}</div></div>
+        <button class="btn" data-act="check-updates" type="button">בדוק עדכונים</button>
+      </div>
+      <p class="sub" style="margin:0">${isDesktop()
+        ? 'הכפתור בודק אם יש בגיטהאב גרסה חדשה של התוכנה, ומתקין אותה בלחיצה. הנתונים לא משתנים.'
+        : 'האתר מתעדכן לבד. הכפתור בודק אם כבר יש גרסה חדשה, וטוען אותה מיד.'}</p>
     </div>`;
 }
 
@@ -2021,6 +2065,7 @@ document.addEventListener('click', e => {
     return;
   }
   if (act==='logout') return logout();
+  if (act==='check-updates') return checkUpdates(a);
   if (act==='tax-reset'){ if (!confirm('להחזיר את כל השיעורים לנתונים הרשמיים של 2026?')) return; db.settings.tax = taxDefaults(); save(); render(); return toast('השיעורים הוחזרו'); }
   if (act==='print-report') return window.print();
   if (act==='csv-report') return exportReportCsv();
