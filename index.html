@@ -32,6 +32,8 @@ h1,h2,h3{margin:0}
 .nav a:hover{background:rgba(255,255,255,.08);color:#fff}
 .nav a.active{background:rgba(255,255,255,.08);color:#fff;box-shadow:inset -3px 0 0 var(--gold)}
 .side-foot{margin-top:auto;font-size:12px;color:#b9cbb3;padding:10px 8px}
+.backup-banner{display:flex;align-items:center;justify-content:space-between;gap:16px;flex-wrap:wrap;background:#fff7df;border:1px solid #e9cf7a;border-radius:14px;padding:14px 18px;margin-bottom:18px;font-size:14px;color:#4a3b0c}
+.backup-banner .btn-row{flex:none}
 
 /* Main */
 .main{flex:1;min-width:0;padding:28px 34px 60px}
@@ -300,7 +302,8 @@ function emptyDb(){
     settings:{
       businessName:'העסק שלי', vatRegistered:true, stripVat:true, vatRate:18,
       allocation:'students', theme:'classic', categories:[...DEFAULT_CATS],
-      feePct:1.1, owner:ownerDefaults(), tax:taxDefaults()
+      feePct:1.1, owner:ownerDefaults(), tax:taxDefaults(),
+      backupReminder:7, lastBackupAt:''
     },
     campaigns:[], tracks:[], products:[], sales:[], expenses:[],
     recurring:[], annual:[], savings:[], employees:[], worklog:[], phoneCourses:[], phoneSales:[]
@@ -308,9 +311,13 @@ function emptyDb(){
 }
 /* ============ Version & updates ============ */
 // Raise APP_VERSION with every release uploaded to GitHub: the "check updates" button compares it with the live copy.
-const APP_VERSION = '1.0.0';
+const APP_VERSION = '1.1.0';
 const UPDATE_PAGE = 'https://96380086a-create.github.io/bizdash/index.html';
 const isDesktop = () => !!window.bizdashDesktop;
+// The desktop program keeps the real data on this computer only: no login and no shared server.
+// The website keeps the shared server with login (used for the demo / simulation data).
+const LOCAL_ONLY = isDesktop();
+const WHERE = LOCAL_ONLY ? 'בתוכנה במחשב הזה' : 'אצל כל המשתמשים';
 function versionOf(html){ const m = /const APP_VERSION = '([\d.]+)'/.exec(html || ''); return m ? m[1] : null; }
 function isNewer(a, b){
   const pa = String(a).split('.').map(Number), pb = String(b).split('.').map(Number);
@@ -405,7 +412,7 @@ async function pushRemote(quiet){
   }
 }
 function scheduleRemoteSave(){
-  if (!session) return;
+  if (LOCAL_ONLY || !session) return;
   clearTimeout(saveTimer);
   saveTimer = setTimeout(() => { saveTimer = null; pushRemote(); }, 300);
 }
@@ -428,6 +435,13 @@ async function startApp(){
   route();
 }
 function logout(){ storeSession(null); location.reload(); }
+// Desktop program: opens straight on the data saved on this computer.
+function startLocal(){
+  hideLogin();
+  const foot = document.querySelector('.side-foot');
+  if (foot) foot.textContent = 'הנתונים שמורים במחשב הזה';
+  route();
+}
 
 let db;
 try { db = JSON.parse(localStorage.getItem(STORAGE_KEY)) || emptyDb(); } catch(e){ db = emptyDb(); }
@@ -1912,16 +1926,26 @@ function viewSettings(){
     </form>
 
     <div class="card">
-      <div class="card-h"><div><h2>גיבוי ונתונים</h2><div class="sub">הנתונים מסונכרנים לשרת המשותף. מומלץ לגבות מדי שבוע.</div></div></div>
+      <div class="card-h"><div><h2>גיבוי ונתונים</h2><div class="sub">${LOCAL_ONLY
+        ? 'הנתונים שמורים רק במחשב הזה. שמרו גיבוי בדיסק און קי או בענן.'
+        : 'הנתונים מסונכרנים לשרת המשותף. מומלץ לגבות מדי שבוע.'}</div></div></div>
       <div class="btn-row">
         <button class="btn" data-act="export" type="button">הורדת גיבוי (JSON)</button>
         <label class="btn ghost" style="cursor:pointer">טעינת גיבוי
           <input type="file" id="importFile" accept="application/json" hidden>
         </label>
-        <button class="btn ghost" data-act="demo" type="button">טעינת נתוני דוגמה</button>
+        ${LOCAL_ONLY ? '' : '<button class="btn ghost" data-act="demo" type="button">טעינת נתוני דוגמה</button>'}
         <button class="btn danger" data-act="reset" type="button">איפוס כל הנתונים</button>
-        <button class="btn ghost" data-act="logout" type="button">התנתקות מהחשבון</button>
+        ${LOCAL_ONLY ? '' : '<button class="btn ghost" data-act="logout" type="button">התנתקות מהחשבון</button>'}
       </div>
+      ${LOCAL_ONLY ? `<div class="form-grid" style="margin-top:18px">
+        <label>תזכורת לגיבוי
+          <select id="backupReminderSel">
+            ${[[0,'כבויה'],[7,'כל שבוע'],[14,'כל שבועיים'],[30,'כל חודש']].map(([v,l]) => `<option value="${v}" ${Number(s.backupReminder)===v?'selected':''}>${l}</option>`).join('')}
+          </select>
+        </label>
+        <div class="sub" style="align-self:end;padding-bottom:10px">${daysSinceBackup() === null ? 'עדיין לא נשמר גיבוי.' : `הגיבוי האחרון: ${backupAgo(daysSinceBackup())}.`} כשמגיע הזמן, מופיעה הודעה בראש המסך.</div>
+      </div>` : ''}
     </div>
 
     <div class="card">
@@ -1967,7 +1991,7 @@ function render(){
     <label class="yearpick">שנה
       <select id="yearSel" style="width:auto">${years.map(y=>`<option value="${y}" ${y===state.year?'selected':''}>${y}</option>`).join('')}</select>
     </label>`;
-  $('#view').innerHTML = VIEWS[page]();
+  $('#view').innerHTML = backupBanner() + VIEWS[page]();
 }
 
 function route(){
@@ -2010,19 +2034,52 @@ function demoDb(){
   return d;
 }
 
-function exportBackup(){
-  const blob = new Blob([JSON.stringify(db, null, 2)], {type:'application/json'});
-  const url = URL.createObjectURL(blob);
+async function exportBackup(){
+  const name = `biz-backup-${today()}.json`;
+  const prev = db.settings.lastBackupAt;
+  db.settings.lastBackupAt = new Date().toISOString();
+  const text = JSON.stringify(db, null, 2);
+  if (window.bizdashDesktop && window.bizdashDesktop.saveBackup){
+    const r = await window.bizdashDesktop.saveBackup(text, name);
+    if (!r || !r.ok){
+      db.settings.lastBackupAt = prev;
+      if (!(r && r.canceled)) toast('שמירת הגיבוי נכשלה. נסו לשמור בתיקייה אחרת.');
+      return;
+    }
+    save(); render(); toast('הגיבוי נשמר: ' + r.path);
+    return;
+  }
+  save();
+  const url = URL.createObjectURL(new Blob([text], {type:'application/json'}));
   const a = document.createElement('a');
-  a.href = url; a.download = `biz-backup-${today()}.json`; a.click();
+  a.href = url; a.download = name; a.click();
   setTimeout(() => URL.revokeObjectURL(url), 1000);
+  if (LOCAL_ONLY) render();
+}
+
+// Backup reminder (desktop program only: there the data lives on this computer alone)
+const hasData = () => Object.keys(emptyDb()).some(k => k !== 'settings' && Array.isArray(db[k]) && db[k].length);
+function daysSinceBackup(){
+  const t = Date.parse(db.settings.lastBackupAt || '');
+  return isNaN(t) ? null : Math.floor((Date.now() - t) / 86400000);
+}
+const backupAgo = d => d === 0 ? 'היום' : d === 1 ? 'אתמול' : `לפני ${d} ימים`;
+function backupBanner(){
+  const every = Number(db.settings.backupReminder) || 0;
+  if (!LOCAL_ONLY || !every || state.backupSnoozed || !hasData()) return '';
+  const d = daysSinceBackup();
+  if (d !== null && d < every) return '';
+  return `<div class="backup-banner">
+    <div><b>הגיע הזמן לגבות את הנתונים.</b> ${d === null ? 'עדיין לא נשמר גיבוי.' : `הגיבוי האחרון נשמר ${backupAgo(d)}.`} הנתונים שמורים רק במחשב הזה, ולכן כדאי לשמור גיבוי בדיסק און קי או בענן.</div>
+    <div class="btn-row"><button class="btn" data-act="export" type="button">הורדת גיבוי עכשיו</button><button class="btn ghost" data-act="snooze-backup" type="button">אחר כך</button></div>
+  </div>`;
 }
 
 function importFile(file, input){
   if (input) input.value = '';   // allows choosing the same file again
   if (!file) return;
   if (!confirm(`לטעון את הגיבוי "${file.name}"? כל הנתונים הנוכחיים יוחלפו בנתונים מהקובץ.`)) return;
-  if (!confirm('אישור נוסף: הנתונים יוחלפו אצל כל המשתמשים, ואי אפשר לבטל את הפעולה. לטעון את הגיבוי?')) return;
+  if (!confirm(`אישור נוסף: הנתונים יוחלפו ${WHERE}, ואי אפשר לבטל את הפעולה. לטעון את הגיבוי?`)) return;
   const reader = new FileReader();
   reader.onload = () => {
     try {
@@ -2066,18 +2123,19 @@ document.addEventListener('click', e => {
   }
   if (act==='logout') return logout();
   if (act==='check-updates') return checkUpdates(a);
+  if (act==='snooze-backup'){ state.backupSnoozed = true; return render(); }
   if (act==='tax-reset'){ if (!confirm('להחזיר את כל השיעורים לנתונים הרשמיים של 2026?')) return; db.settings.tax = taxDefaults(); save(); render(); return toast('השיעורים הוחזרו'); }
   if (act==='print-report') return window.print();
   if (act==='csv-report') return exportReportCsv();
   if (act==='export') return exportBackup();
   if (act==='demo'){
     if (!confirm('לטעון נתוני דוגמה? הנתונים הקיימים יוחלפו. מומלץ להוריד גיבוי קודם.')) return;
-    if (!confirm('אישור נוסף: הנתונים יוחלפו אצל כל המשתמשים, ואי אפשר לבטל את הפעולה. לטעון את נתוני הדוגמה?')) return;
+    if (!confirm(`אישור נוסף: הנתונים יוחלפו ${WHERE}, ואי אפשר לבטל את הפעולה. לטעון את נתוני הדוגמה?`)) return;
     db = demoDb(); migrate(); save(); render(); toast('נטענו נתוני דוגמה');
   }
   if (act==='reset'){
     if (!confirm('לאפס את כל הנתונים? מומלץ להוריד גיבוי קודם.')) return;
-    if (!confirm('אישור נוסף: כל הנתונים יימחקו אצל כל המשתמשים, ואי אפשר לבטל את הפעולה. למחוק הכול?')) return;
+    if (!confirm(`אישור נוסף: כל הנתונים יימחקו ${WHERE}, ואי אפשר לבטל את הפעולה. למחוק הכול?`)) return;
     db = emptyDb(); save(); render(); toast('האיפוס בוצע');
   }
 });
@@ -2094,6 +2152,7 @@ document.addEventListener('submit', e => {
 document.addEventListener('change', e => {
   if (e.target.id==='yearSel'){ state.year = Number(e.target.value); render(); }
   if (e.target.id==='importFile') importFile(e.target.files[0], e.target);
+  if (e.target.id==='backupReminderSel'){ db.settings.backupReminder = Number(e.target.value); state.backupSnoozed = false; save(); render(); toast('ההגדרה נשמרה'); }
   if (e.target.id==='monthSel'){ state.dashMonth = Number(e.target.value); render(); }
   if (e.target.id==='rType'){ state.report.type = e.target.value; render(); }
   if (e.target.id==='rQ'){ state.report.q = Number(e.target.value); render(); }
@@ -2158,14 +2217,14 @@ document.addEventListener('click', e => {
   if (e.target.id === 'logoutBtn'){ e.preventDefault(); logout(); }
 });
 document.addEventListener('visibilitychange', async () => {
-  if (document.visibilityState !== 'visible' || !session || saveTimer) return;
+  if (LOCAL_ONLY || document.visibilityState !== 'visible' || !session || saveTimer) return;
   try { await pullRemote(); render(); } catch(e){ /* keep the current view */ }
 });
 
 try { history.replaceState(null, '', location.pathname + '#dashboard'); } catch(e){ /* תצוגה בתוך מסגרת: אין צורך */ }
 route();
-session = readSession();
-if (session) startApp(); else showLogin();
+if (LOCAL_ONLY) startLocal();
+else { session = readSession(); if (session) startApp(); else showLogin(); }
 </script>
 </body>
 </html>
