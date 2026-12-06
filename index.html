@@ -270,8 +270,9 @@ const STORAGE_KEY = 'bizdash.v1';
 const MONTHS_HE = ['ינו','פבר','מרץ','אפר','מאי','יוני','יולי','אוג','ספט','אוק','נוב','דצמ'];
 const DEFAULT_CATS = ['שיווק ופרסום','תוכנה ושירותים','משרד ותפעול','משלוחים','חומרי קורס','שכר','ביטוח וחשבונאות','אחר'];
 const PAGES = {
-  dashboard:'תמונת מצב', tracks:'רזה לנצח - תלמידים', campaigns:'רזה לנצח - קמפיינים',
-  income:'אטמוספירה - מכירות', products:'אטמוספירה - מוצרים', phone:'קורסים טלפוניים', recurring:'הוצאות קבועות', staff:'עובדים', tax:'מיסים וסטטוס', reports:'דוחות', settings:'הגדרות וגיבוי'
+  dashboard:'תמונת מצב', tracks:'רזה לנצח - תלמידים', campaigns:'רזה לנצח - קמפיינים', recurring:'רזה לנצח - הוצאות',
+  income:'אטמוספירה - מכירות', products:'אטמוספירה - מוצרים', atmExp:'אטמוספירה - הוצאות', phone:'קורסים טלפוניים',
+  staff:'עובדים', tax:'מיסים וסטטוס', reports:'דוחות', settings:'הגדרות וגיבוי'
 };
 
 // Official 2026 figures (Israel Tax Authority / National Insurance). Editable in the "מיסים וסטטוס" tab.
@@ -311,7 +312,7 @@ function emptyDb(){
 }
 /* ============ Version & updates ============ */
 // Raise APP_VERSION with every release uploaded to GitHub: the "check updates" button compares it with the live copy.
-const APP_VERSION = '1.1.0';
+const APP_VERSION = '1.2.0';
 const UPDATE_PAGE = 'https://96380086a-create.github.io/bizdash/index.html';
 const isDesktop = () => !!window.bizdashDesktop;
 // The desktop program keeps the real data on this computer only: no login and no shared server.
@@ -493,7 +494,7 @@ function applyTheme(){
   st.setProperty('--gold', T.gold);
 }
 
-const state = { page:'dashboard', campFilter:'all', trackCamp:'all', phoneMonth:0, salesMonth:0, prodSort:'added', dashMonth:0, year:new Date().getFullYear(), report:{type:'year', q:1, m:new Date().getMonth()+1, campaignId:''} };
+const state = { page:'dashboard', campFilter:'all', trackCamp:'all', phoneMonth:0, salesMonth:0, expMonth:0, prodSort:'added', dashMonth:0, year:new Date().getFullYear(), report:{type:'year', q:1, m:new Date().getMonth()+1, campaignId:''} };
 
 /* ============ Helpers ============ */
 const $ = (s, el=document) => el.querySelector(s);
@@ -560,7 +561,7 @@ function expenseRows(y){
       if (r.to && ym > r.to) continue;
       const amt = Number(r.amount)||0;
       rows.push({d:`${ym}-01`, ym, name:r.name, cat:r.category||'אחר', gross:amt, net:amt, ex:vatOff(amt, r.vat),
-                 group:'monthly', srcId:r.id, unit:amt, forecast: false, vat:!!r.vat});
+                 group: r.biz==='atm' ? 'atmMonthly' : 'monthly', srcId:r.id, unit:amt, forecast: false, vat:!!r.vat});
     }
   });
   db.annual.forEach(a => {
@@ -569,7 +570,7 @@ function expenseRows(y){
     for (let m=1; m<=12; m++){
       const ym = `${y}-${pad(m)}`;
       rows.push({d:`${ym}-01`, ym, name:a.name, cat:a.category||'אחר', gross:monthly, net:monthly, ex:vatOff(monthly, a.vat),
-                 group:'annual', srcId:a.id, unit:Number(a.amount)||0, forecast: false, vat:!!a.vat});
+                 group: a.biz==='atm' ? 'atmAnnual' : 'annual', srcId:a.id, unit:Number(a.amount)||0, forecast: false, vat:!!a.vat});
     }
   });
   db.expenses.forEach(e => {
@@ -577,7 +578,7 @@ function expenseRows(y){
     if (yearOf(e.date) !== y) return;
     const amt = Number(e.amount)||0;
     rows.push({d:e.date, ym:ymOf(e.date), name:e.name, cat:e.category||'אחר', gross:amt, net:amt, ex:vatOff(amt, e.vat),
-               group:'general', srcId:e.id, vat:!!e.vat});
+               group: e.scope==='atmProd' ? 'atmProd' : e.scope==='atmCourse' ? 'atmCourse' : 'general', srcId:e.id, vat:!!e.vat});
   });
   const months = {};   // employee + month -> hours (national insurance tiers are monthly)
   db.worklog.forEach(w => {
@@ -725,7 +726,9 @@ function productStats(y, onlyMonths){
 function scopeLabel(e){
   if (e.scope==='campaign') return 'קמפיין: ' + campName(e.campaignId);
   if (e.scope==='perStudent') return 'לכל תלמיד · ' + campName(e.campaignId);
-  return 'כללית';
+  if (e.scope==='atmProd') return 'אטמוספירה: מוצרים';
+  if (e.scope==='atmCourse') return 'אטמוספירה: קורסים';
+  return 'רזה לנצח: משתנה';
 }
 
 /* ============ Schema: one definition drives forms, tables and validation ============ */
@@ -872,7 +875,7 @@ const SCHEMA = {
     ]
   },
   recurring:{
-    label:'הוצאה קבועה', newLabel:'הוצאה קבועה חדשה',
+    label:'הוצאה חודשית קבועה', newLabel:'הוצאה חודשית קבועה חדשה',
     fields:[
       {k:'name', l:'תיאור', t:'text', req:1},
       {k:'amount', l:'סכום חודשי', t:'number', req:1},
@@ -948,7 +951,7 @@ const SCHEMA = {
     ]
   },
   genExp:{
-    store:'expenses', label:'הוצאה כללית', newLabel:'הוצאה כללית חדשה',
+    store:'expenses', label:'הוצאה משתנה', newLabel:'הוצאה משתנה חדשה',
     fields:[
       {k:'date', l:'תאריך', t:'date', req:1, def:today},
       {k:'name', l:'תיאור ההוצאה', t:'text', req:1},
@@ -1025,6 +1028,18 @@ const SCHEMA = {
 };
 
 /* ============ Form rendering & submission ============ */
+// Atmosphere expenses: the same forms as Raza Lanetzach's, kept in the same collections with a mark of their own
+SCHEMA.recurring.beforeSave = d => { d.amount = Number(d.amount)||0; delete d.biz; };
+SCHEMA.annual.beforeSave = d => { d.amount = Number(d.amount)||0; d.year = Number(d.year); delete d.biz; };
+SCHEMA.atmRecurring = {...SCHEMA.recurring, store:'recurring', label:'הוצאה חודשית קבועה (אטמוספירה)', newLabel:'הוצאה חודשית קבועה חדשה',
+  beforeSave: d => { d.amount = Number(d.amount)||0; d.biz = 'atm'; }};
+SCHEMA.atmAnnual = {...SCHEMA.annual, store:'annual', label:'הוצאה שנתית קבועה (אטמוספירה)', newLabel:'הוצאה שנתית קבועה חדשה',
+  beforeSave: d => { d.amount = Number(d.amount)||0; d.year = Number(d.year); d.biz = 'atm'; }};
+SCHEMA.atmProdExp = {...SCHEMA.genExp, label:'הוצאה משתנה: מוצרים', newLabel:'הוצאה משתנה חדשה',
+  beforeSave: d => { d.amount = Number(d.amount)||0; d.scope = 'atmProd'; d.campaignId = null; }};
+SCHEMA.atmCourseExp = {...SCHEMA.genExp, label:'הוצאה משתנה: קורסים', newLabel:'הוצאה משתנה חדשה',
+  beforeSave: d => { d.amount = Number(d.amount)||0; d.scope = 'atmCourse'; d.campaignId = null; }};
+
 const coll = key => (SCHEMA[key] && SCHEMA[key].store) || key;
 function optsOf(f){ return typeof f.opts==='function' ? f.opts() : (f.opts||[]); }
 
@@ -1643,20 +1658,31 @@ function expenseDetail(S){
       list.map(o => [esc(o.name), o.unit, o.months, o.actual, ...(hasFc ? [o.fc] : [])]),
       totalLabel, [tot.actual, ...(hasFc ? [tot.fc] : [])]);
   };
-  const general = S.ex.filter(r => r.group==='general').sort((a,b)=>String(b.d).localeCompare(String(a.d)));
+  const sumNet = arr => arr.reduce((a,r)=>a+r.net,0);
+  const dated = group => S.ex.filter(r => r.group===group).sort((a,b)=>String(b.d).localeCompare(String(a.d)));
+  const varTable = (group, title) => {
+    const list = dated(group);
+    return list.length ? detailTable(title, ['תאריך','הוצאה','קטגוריה','סכום'], ['t','t','t','m'],
+      list.map(r => [fmtDate(r.d), esc(r.name), `<span class="badge">${esc(r.cat)}</span>`, r.net]), 'סה"כ ' + title, [sumNet(list)]) : '';
+  };
+  const fixedIf = (group, title, unitLabel) => grouped(group).length ? fixedTable(group, title, unitLabel, 'סה"כ ' + title) : '';
   const emp = {};
   S.ex.filter(r => r.group==='salary').forEach(r => {
     const o = emp[r.srcId] || (emp[r.srcId] = {hours:0, gross:0, bl:0, fund:0, total:0});
     o.hours += r.hours; o.gross += r.salary.gross; o.bl += r.salary.bl; o.fund += r.salary.pension + r.salary.study; o.total += r.net;
   });
-  const sumNet = arr => arr.reduce((a,r)=>a+r.net,0);
-  return fixedTable('monthly', 'הוצאות חודשיות קבועות', 'סכום חודשי', 'סה"כ הוצאות חודשיות קבועות')
-    + fixedTable('annual', 'הוצאות שנתיות קבועות', 'סכום שנתי', 'סה"כ הוצאות שנתיות קבועות')
-    + detailTable('הוצאות כלליות', ['תאריך','הוצאה','קטגוריה','סכום'], ['t','t','t','m'],
-        general.map(r => [fmtDate(r.d), esc(r.name), `<span class="badge">${esc(r.cat)}</span>`, r.net]), 'סה"כ הוצאות כלליות', [sumNet(general)])
-    + detailTable('הוצאות עובדים (עלות מעביד)', ['עובד','שעות','ברוטו','ביטוח לאומי מעסיק','פנסיה והשתלמות','עלות מעביד'], ['t','n','m','m','m','m'],
+  const parts = fixedIf('monthly', 'רזה לנצח: הוצאות חודשיות קבועות', 'סכום חודשי')
+    + fixedIf('annual', 'רזה לנצח: הוצאות שנתיות קבועות', 'סכום שנתי')
+    + varTable('general', 'רזה לנצח: הוצאות משתנות')
+    + fixedIf('atmMonthly', 'אטמוספירה: הוצאות חודשיות קבועות', 'סכום חודשי')
+    + fixedIf('atmAnnual', 'אטמוספירה: הוצאות שנתיות קבועות', 'סכום שנתי')
+    + varTable('atmProd', 'אטמוספירה: הוצאות משתנות - מוצרים')
+    + varTable('atmCourse', 'אטמוספירה: הוצאות משתנות - קורסים');
+  return parts
+    + (Object.keys(emp).length ? detailTable('הוצאות עובדים (עלות מעביד)', ['עובד','שעות','ברוטו','ביטוח לאומי מעסיק','פנסיה והשתלמות','עלות מעביד'], ['t','n','m','m','m','m'],
         Object.entries(emp).map(([id,o]) => [esc(empById(id)?.name||'עובד'), o.hours, o.gross, o.bl, o.fund, o.total]), 'סה"כ הוצאות עובדים',
-        [Object.values(emp).reduce((a,o)=>a+o.total,0)])
+        [Object.values(emp).reduce((a,o)=>a+o.total,0)]) : '')
+    + (parts || Object.keys(emp).length ? '' : '<div class="empty">אין הוצאות בתקופה זו.</div>')
     + `<div class="grand-total"><span>סה"כ הוצאות</span><b>${money(S.expense)}</b>${S.forecast ? `<span class="sub">תחזית לחודשים הבאים: ${money(S.forecast)}</span>` : ''}</div>`;
 }
 
@@ -1721,7 +1747,7 @@ function viewDashboard(){
   return `
     <div class="kpis kpis-six">
       ${kpi('הכנסות מקורסים ומוצרים', money(S.income), 'var(--teal)', `רזה לנצח, קורסים טלפוניים ומוצרים, אחרי ההוצאות שלהם${S.incomeForecast ? ` · תחזית לחודשים הבאים: ${money(S.incomeForecast)}` : ''}`)}
-      ${kpi('הוצאות קבועות ושכר', money(S.expense), 'var(--rose)', `חודשיות, שנתיות, כלליות ועובדים${S.forecast ? ` · תחזית לחודשים הבאים: ${money(S.forecast)}` : ''}`)}
+      ${kpi('הוצאות ושכר', money(S.expense), 'var(--rose)', `רזה לנצח, אטמוספירה ועובדים${S.forecast ? ` · תחזית לחודשים הבאים: ${money(S.forecast)}` : ''}`)}
       <div class="kpi" style="--c:${S.profit>=0?'var(--teal)':'var(--rose)'}">
         <div class="label">רווח נקי</div>
         <div class="val">${money(S.profit)}</div>
@@ -1891,13 +1917,74 @@ function viewProducts(){
   return sectionFor('products', 'מוצרים (תוספי תזונה)', `רווח ליחידה = מחיר לקוח פחות עלות ליחידה, משלוח ואריזה ועמלת סליקה (${dec(db.settings.feePct)}%).`, picker, null, sorter);
 }
 
+/* Expense tabs: the month picker at the top shows one month or the whole year, and every section ends with its total */
+function expPeriod(){
+  const y = state.year, m = state.expMonth;
+  return { y, m, months: m ? [m] : [1,2,3,4,5,6,7,8,9,10,11,12], label: m ? `${MONTH_NAMES[m-1]} ${y}` : `שנת ${y}` };
+}
+const activeMonths = (it, P) => P.months.filter(m => { const ym = `${P.y}-${pad(m)}`; return ym >= (it.from||'0000-00') && (!it.to || ym <= it.to); }).length;
+const inPeriod = (date, P) => yearOf(date) === P.y && (!P.m || Number(String(date).slice(5,7)) === P.m);
+const sumRow = cells => `<tr class="sum-row">${cells.map(c => typeof c === 'number' ? `<td><span class="num">${money(c)}</span></td>` : `<td colspan="${c.span||1}">${esc(c.t||'')}</td>`).join('')}</tr>`;
+
+// Monthly + annual fixed sections of one business ('raza' or 'atm'); returns the html and the period totals
+function fixedExpenseSections(biz, P){
+  const mine = it => (it.biz === 'atm') === (biz === 'atm');
+  const rk = biz === 'atm' ? 'atmRecurring' : 'recurring', ak = biz === 'atm' ? 'atmAnnual' : 'annual';
+  const recItems = db.recurring.filter(r => mine(r) && activeMonths(r, P) > 0);
+  const recTotal = recItems.reduce((a,r) => a + (Number(r.amount)||0) * activeMonths(r, P), 0);
+  const annItems = db.annual.filter(a => mine(a) && Number(a.year) === P.y);
+  const annYear = annItems.reduce((a,x) => a + (Number(x.amount)||0), 0);
+  const annPeriod = annYear * P.months.length / 12;
+  const recLabel = P.m ? `סה"כ ב${MONTH_NAMES[P.m-1]}` : `סה"כ בשנת ${P.y} (לפי חודשי הפעילות)`;
+  const html =
+      sectionFor(rk, 'הוצאות חודשיות קבועות', 'מופיעות אוטומטית בכל חודש בטווח שהוגדר.', '',
+        r => mine(r) && activeMonths(r, P) > 0, null, null,
+        recItems.length ? n => sumRow([{t:recLabel}, recTotal, {span:n-2}]) : null)
+    + sectionFor(ak, 'הוצאות שנתיות קבועות', 'מתחלקות אוטומטית ל-12 חודשים.', '',
+        a => mine(a) && Number(a.year) === P.y, null, null,
+        annItems.length ? n => sumRow([{t:'סה"כ'}, annYear, annYear/12, {span:n-3}]) : null);
+  return { html, recTotal, annPeriod };
+}
+function variableExpenseSection(key, scopes, title, sub, P, extra){
+  const ok = e => scopes.includes(e.scope || 'general') && inPeriod(e.date, P);
+  const items = db.expenses.filter(ok);
+  const total = items.reduce((a,e) => a + (Number(e.amount)||0), 0);
+  return { total, html: sectionFor(key, title, sub, extra || '', ok, null, null,
+      items.length ? n => sumRow([{span:3, t: P.m ? `סה"כ ב${MONTH_NAMES[P.m-1]}` : `סה"כ בשנת ${P.y}`}, total, {span:n-4}]) : null) };
+}
+function expenseSummaryCard(title, P, parts, note){
+  const total = parts.reduce((a,p) => a + p[1], 0);
+  return `<div class="card"><div class="card-h"><div><h2>${esc(title)}</h2><div class="sub">${esc(P.label)}</div></div></div>
+    ${detailTable('סיכום לפי סוג הוצאה', ['סוג הוצאה','סה"כ בתקופה'], ['t','m'], parts.map(p => [esc(p[0]), p[1]]), 'סה"כ הוצאות', [total])}
+    ${note ? `<p class="sub" style="margin:10px 0 0">${note}</p>` : ''}</div>`;
+}
+
+function viewAtmExp(){
+  const P = expPeriod();
+  const F = fixedExpenseSections('atm', P);
+  const V1 = variableExpenseSection('atmProdExp', ['atmProd'], 'הוצאות משתנות - מוצרים',
+    'הוצאות חד־פעמיות על המוצרים, למשל פרסום, צילום או עיצוב אריזה. כל הוצאה נספרת רק בחודש של התאריך שלה. עלות היחידה מהיצרן כבר יורדת מכל מכירה, ולכן לא רושמים אותה כאן.', P);
+  const V2 = variableExpenseSection('atmCourseExp', ['atmCourse'], 'הוצאות משתנות - קורסים',
+    'הוצאות חד־פעמיות על הקורסים, למשל הקלטה, פרסום או ציוד. כל הוצאה נספרת רק בחודש של התאריך שלה.', P);
+  return F.html + V1.html + V2.html
+    + expenseSummaryCard('סיכום הוצאות אטמוספירה', P, [['הוצאות חודשיות קבועות', F.recTotal], ['הוצאות שנתיות קבועות (החלק בתקופה)', F.annPeriod],
+        ['הוצאות משתנות - מוצרים', V1.total], ['הוצאות משתנות - קורסים', V2.total]]);
+}
+
 function viewRecurring(){
+  const P = expPeriod();
   const search = `<input type="search" data-search="genExp" placeholder="חיפוש הוצאה..." style="width:220px">`;
-  const isGeneral = e => e.scope!=='campaign' && e.scope!=='perStudent';
-  return sectionFor('recurring', 'הוצאות חודשיות קבועות', 'מופיעות אוטומטית בכל חודש בטווח שהוגדר.')
-       + sectionFor('annual', 'הוצאות שנתיות קבועות', 'מתחלקות אוטומטית ל-12 חודשים.')
-       + sectionFor('savings', 'פנסיה, קרן השתלמות וקופות גמל', 'הפקדות חודשיות של בעל העסק. הן חיסכון ולא הוצאה של העסק: יורדות מהרווח הסופי בתמונת המצב, ומפחיתות את המס לפי החוק.')
-       + sectionFor('genExp', 'הוצאות כלליות', 'הוצאות חד־פעמיות של העסק. הוצאות קמפיין נמצאות בלשונית "רזה לנצח - קמפיינים", והוצאות לתלמיד בלשונית "רזה לנצח - תלמידים".', search, isGeneral);
+  const F = fixedExpenseSections('raza', P);
+  const V = variableExpenseSection('genExp', ['general'], 'הוצאות משתנות',
+    'הוצאות חד־פעמיות של רזה לנצח. כל הוצאה נספרת רק בחודש של התאריך שלה. הוצאות קמפיין נמצאות בלשונית "רזה לנצח - קמפיינים", והוצאות לתלמיד בלשונית "רזה לנצח - תלמידים".', P, search);
+  const depItems = db.savings.filter(sv => activeMonths(sv, P) > 0);
+  const depTotal = depItems.reduce((a,sv) => a + (Number(sv.amount)||0) * activeMonths(sv, P), 0);
+  const deposits = sectionFor('savings', 'פנסיה, קרן השתלמות וקופות גמל', 'הפקדות חודשיות של בעל העסק. הן חיסכון ולא הוצאה של העסק: יורדות מהרווח הסופי בתמונת המצב, ומפחיתות את המס לפי החוק.', '',
+    sv => activeMonths(sv, P) > 0, null, null,
+    depItems.length ? n => sumRow([{span:2, t: P.m ? `סה"כ ב${MONTH_NAMES[P.m-1]}` : `סה"כ בשנת ${P.y}`}, depTotal, {span:n-3}]) : null);
+  return F.html + V.html + deposits
+    + expenseSummaryCard('סיכום הוצאות רזה לנצח', P, [['הוצאות חודשיות קבועות', F.recTotal], ['הוצאות שנתיות קבועות (החלק בתקופה)', F.annPeriod], ['הוצאות משתנות', V.total]],
+        depTotal ? `בנוסף: הפקדות לפנסיה וקופות בתקופה ${money(depTotal)}. הן חיסכון של בעל העסק ולכן לא נכללות בסה"כ ההוצאות.` : '');
 }
 
 function viewStaff(){
@@ -1961,7 +2048,7 @@ function viewSettings(){
 
 const VIEWS = {
   dashboard:viewDashboard, income:viewIncome, tracks:viewTracks, phone:viewPhone,
-  campaigns:viewCampaigns, products:viewProducts, recurring:viewRecurring, staff:viewStaff, tax:viewTax, reports:viewReports, settings:viewSettings
+  campaigns:viewCampaigns, products:viewProducts, recurring:viewRecurring, atmExp:viewAtmExp, staff:viewStaff, tax:viewTax, reports:viewReports, settings:viewSettings
 };
 
 /* ============ Navigation & rendering ============ */
@@ -1988,6 +2075,7 @@ function render(){
     ${page==='dashboard' ? monthPick('monthSel', state.dashMonth) : ''}
     ${page==='income' ? monthPick('salesMonthSel', state.salesMonth) : ''}
     ${page==='phone' ? monthPick('phoneMonthSel', state.phoneMonth) : ''}
+    ${page==='recurring' || page==='atmExp' ? monthPick('expMonthSel', state.expMonth) : ''}
     <label class="yearpick">שנה
       <select id="yearSel" style="width:auto">${years.map(y=>`<option value="${y}" ${y===state.year?'selected':''}>${y}</option>`).join('')}</select>
     </label>`;
@@ -2030,6 +2118,20 @@ function demoDb(){
       {id:'sv3', name:'ביטוח אובדן כושר עבודה', type:'disability', amount:320, from:'2025-01', to:''},
       {id:'sv4', name:'קופת גמל להשקעה', type:'invest', amount:500, from:'2026-01', to:''}
     ];
+  }
+  if (!d.recurring.some(r => r.biz === 'atm')){
+    d.recurring.push(
+      {id:'atr1', name:'אחסון אתר ומערכת הזמנות', amount:390, vat:true, from:'2025-01', to:'', category:'תוכנה ושירותים', biz:'atm'},
+      {id:'atr2', name:'שירות לקוחות במיקור חוץ', amount:1800, vat:true, from:'2025-06', to:'', category:'משרד ותפעול', biz:'atm'});
+    d.annual.push(
+      {id:'ata1', name:'בדיקות מעבדה ורישוי מוצרים', amount:6400, year:2026, vat:true, category:'אחר', biz:'atm'},
+      {id:'ata2', name:'בדיקות מעבדה ורישוי מוצרים', amount:5900, year:2025, vat:true, category:'אחר', biz:'atm'});
+    d.expenses.push(
+      {id:'ate1', date:'2026-02-11', name:'עיצוב אריזה חדשה', amount:5400, vat:true, category:'שיווק ופרסום', scope:'atmProd', campaignId:null},
+      {id:'ate2', date:'2026-03-08', name:'פרסום ממומן למוצרים', amount:3500, vat:true, category:'שיווק ופרסום', scope:'atmProd', campaignId:null},
+      {id:'ate3', date:'2026-06-20', name:'צילום מוצרים', amount:2200, vat:true, category:'שיווק ופרסום', scope:'atmProd', campaignId:null},
+      {id:'ate4', date:'2026-04-14', name:'הקלטת קורס טלפוני חדש', amount:6000, vat:true, category:'חומרי קורס', scope:'atmCourse', campaignId:null},
+      {id:'ate5', date:'2026-09-03', name:'פרסום קורסים טלפוניים', amount:2500, vat:true, category:'שיווק ופרסום', scope:'atmCourse', campaignId:null});
   }
   return d;
 }
@@ -2163,6 +2265,7 @@ document.addEventListener('change', e => {
   if (e.target.id==='trackSel'){ state.trackCamp = e.target.value; render(); }
   if (e.target.id==='salesMonthSel'){ state.salesMonth = Number(e.target.value); render(); }
   if (e.target.id==='phoneMonthSel'){ state.phoneMonth = Number(e.target.value); render(); }
+  if (e.target.id==='expMonthSel'){ state.expMonth = Number(e.target.value); render(); }
   if (e.target.dataset && e.target.dataset.inlineSel){
     const t = e.target;
     const item = (db[t.dataset.inlineSel]||[]).find(x => x.id===t.dataset.id);
@@ -2181,7 +2284,7 @@ document.addEventListener('input', e => {
   const key = e.target.dataset && e.target.dataset.search;
   if (!key) return;
   const term = e.target.value.trim();
-  document.querySelectorAll(`table[data-table="${key}"] tbody tr`).forEach(tr => {
+  document.querySelectorAll(`table[data-table="${key}"] tbody tr:not(.sum-row)`).forEach(tr => {
     tr.style.display = tr.textContent.includes(term) ? '' : 'none';
   });
 });
