@@ -312,7 +312,7 @@ function emptyDb(){
 }
 /* ============ Version & updates ============ */
 // Raise APP_VERSION with every release uploaded to GitHub: the "check updates" button compares it with the live copy.
-const APP_VERSION = '1.4.1';
+const APP_VERSION = '1.5.0';
 const UPDATE_PAGE = 'https://96380086a-create.github.io/bizdash/index.html';
 const isDesktop = () => !!window.bizdashDesktop;
 // The desktop program keeps the real data on this computer only: no login and no shared server.
@@ -494,7 +494,7 @@ function applyTheme(){
   st.setProperty('--gold', T.gold);
 }
 
-const state = { page:'dashboard', campFilter:'all', trackCamp:'all', phoneMonth:0, salesMonth:0, expMonth:0, prodSort:'added', dashMonth:0, year:new Date().getFullYear(), report:{type:'year', q:1, m:new Date().getMonth()+1, campaignId:''} };
+const state = { page:'dashboard', campFilter:'all', trackCamp:'all', phoneMonth:0, salesMonth:0, expMonth:0, staffMonth:0, prodSort:'added', dashMonth:0, year:new Date().getFullYear(), report:{type:'year', q:1, m:new Date().getMonth()+1, campaignId:''} };
 
 /* ============ Helpers ============ */
 const $ = (s, el=document) => el.querySelector(s);
@@ -2043,7 +2043,36 @@ function viewRecurring(){
 function viewStaff(){
   const T = db.settings.tax;
   return sectionFor('employees', 'עובדים ותעריפים', `מזינים את שכר הברוטו שסוכם. עלות המעביד כוללת ביטוח לאומי מעסיק (${dec(T.empReduced)}% עד ${money(T.blReducedMonthly)} בחודש, ${dec(T.empFull)}% מעל), פנסיה וקרן השתלמות. עלות לשעה מוצגת לפי המדרגה המופחתת.`)
-       + sectionFor('worklog', 'שעות עבודה חודשיות', 'רישום שעות לכל עובד בכל חודש. עלות המעביד המלאה נכנסת להוצאות.');
+       + staffPayments();
+}
+
+// Work hours and payments for the month (or year) chosen at the top, with totals as counted in the snapshot
+function staffPayments(){
+  const y = state.year, m = state.staffMonth;
+  const period = m ? `${MONTH_NAMES[m-1]} ${y}` : `שנת ${y}`;
+  const inPeriod = w => yearOf(w.month) === y && (!m || Number(String(w.month).slice(5,7)) === m);
+  // employer national insurance is figured on each employee's total for the month, as in the snapshot
+  const rows = summary(y, m ? [m] : null).ex.filter(r => r.group === 'salary');
+  const by = {};
+  rows.forEach(r => {
+    const o = by[r.srcId] || (by[r.srcId] = {hours:0, gross:0, bl:0, fund:0, total:0});
+    o.hours += r.hours; o.gross += r.salary.gross; o.bl += r.salary.bl; o.fund += r.salary.pension + r.salary.study; o.total += r.net;
+  });
+  const T = Object.values(by).reduce((a,o) => ({hours:a.hours+o.hours, gross:a.gross+o.gross, bl:a.bl+o.bl, fund:a.fund+o.fund, total:a.total+o.total}), {hours:0, gross:0, bl:0, fund:0, total:0});
+  const has = db.worklog.some(inPeriod);
+  const footer = has ? () => `<tr class="sum-row"><td colspan="2">סה"כ ${m ? 'ב' + MONTH_NAMES[m-1] : 'בשנת ' + y}</td><td>${num(T.hours)}</td>
+      <td><span class="num">${money(T.gross)}</span></td><td><span class="num">${money(T.bl)}</span></td><td><span class="num">${money(T.fund)}</span></td>
+      <td><b class="num">${money(T.total)}</b></td><td></td></tr>` : null;
+  const list = Object.entries(by).sort((a,b) => b[1].total - a[1].total);
+  return sectionFor('worklog', 'שעות עבודה חודשיות', `${period}. רישום שעות לכל עובד בכל חודש. עלות המעביד המלאה נכנסת להוצאות.`, '', inPeriod,
+           (a,b) => String(b.month).localeCompare(String(a.month)) || String(empById(a.employeeId)?.name||'').localeCompare(String(empById(b.employeeId)?.name||''), 'he'),
+           m ? {month: `${y}-${pad(m)}`} : null, footer)
+    + (list.length ? `<div class="card">
+        <div class="card-h"><div><h2>כמה שילמתי לעובדים</h2><div class="sub">${esc(period)}</div></div></div>
+        ${detailTable('לפי עובד', ['עובד','שעות','ברוטו','ביטוח לאומי מעסיק','פנסיה והשתלמות','עלות מעביד'], ['t','n','m','m','m','m'],
+            list.map(([id,o]) => [esc(empById(id)?.name||'עובד'), o.hours, o.gross, o.bl, o.fund, o.total]), 'סה"כ', [T.gross, T.bl, T.fund, T.total])}
+        <div class="grand-total"><span>סה"כ עלות העובדים</span><b>${money(T.total)}</b><span class="sub">מתוכם שכר ברוטו: ${money(T.gross)}</span></div>
+      </div>` : '');
 }
 
 function viewSettings(){
@@ -2129,6 +2158,7 @@ function render(){
     ${page==='products' ? monthPick('salesMonthSel', state.salesMonth) : ''}
     ${page==='phone' ? monthPick('phoneMonthSel', state.phoneMonth) : ''}
     ${page==='recurring' || page==='atmExp' ? monthPick('expMonthSel', state.expMonth) : ''}
+    ${page==='staff' ? monthPick('staffMonthSel', state.staffMonth) : ''}
     <label class="yearpick">שנה
       <select id="yearSel" style="width:auto">${years.map(y=>`<option value="${y}" ${y===state.year?'selected':''}>${y}</option>`).join('')}</select>
     </label>`;
@@ -2320,6 +2350,7 @@ document.addEventListener('change', e => {
   if (e.target.id==='salesMonthSel'){ state.salesMonth = Number(e.target.value); render(); }
   if (e.target.id==='phoneMonthSel'){ state.phoneMonth = Number(e.target.value); render(); }
   if (e.target.id==='expMonthSel'){ state.expMonth = Number(e.target.value); render(); }
+  if (e.target.id==='staffMonthSel'){ state.staffMonth = Number(e.target.value); render(); }
   if (e.target.dataset && e.target.dataset.inlineSel){
     const t = e.target;
     const item = (db[t.dataset.inlineSel]||[]).find(x => x.id===t.dataset.id);
