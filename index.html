@@ -312,7 +312,7 @@ function emptyDb(){
 }
 /* ============ Version & updates ============ */
 // Raise APP_VERSION with every release uploaded to GitHub: the "check updates" button compares it with the live copy.
-const APP_VERSION = '1.3.0';
+const APP_VERSION = '1.4.0';
 const UPDATE_PAGE = 'https://96380086a-create.github.io/bizdash/index.html';
 const isDesktop = () => !!window.bizdashDesktop;
 // The desktop program keeps the real data on this computer only: no login and no shared server.
@@ -1850,34 +1850,30 @@ function viewPhone(){
   return sectionFor('phoneSales', 'מכירות קורסים', `${period}: ${num(qty)} רכישות, הכנסה ${money(gross)}, אחרי עמלת סליקה ${money(gross*(1-feeRate()))}. נכנס לתמונת מצב בחודש הרכישה.`, '', inPeriod,
            (a,b) => String(b.month).localeCompare(String(a.month)) || String(phoneName(a.courseId)).localeCompare(String(phoneName(b.courseId)),'he'))
        + sectionFor('phoneCourses', 'סוגי הקורסים', 'מגדירים כל קורס פעם אחת. בכל חודש רושמים רק כמה רכשו מכל קורס.', '', null, (a,b)=>String(a.name).localeCompare(String(b.name),'he'))
-       + courseProfitCard(rows, inPeriod, period);
+       + feeOnlyCard('רווח כל הקורסים', period, 'קורס', 'רכישות', atmIncome(y, m).course, phoneName,
+           'לפני הוצאות אטמוספירה. הן יורדות בסיכום הרווח שבלשונית "אטמוספירה - הוצאות".');
 }
 
-// Profit of all the courses in the period: net income from course sales, less the variable course expenses
-function courseProfitCard(rows, inPeriod, period){
-  const fr = feeRate(), by = {};
-  rows.forEach(x => {
-    const o = by[x.courseId] || (by[x.courseId] = {qty:0, gross:0});
-    o.qty += Number(x.qty)||0; o.gross += (Number(x.qty)||0) * (Number(x.price)||0);
+// Atmosphere income in a period, from the same rows the snapshot uses
+function atmIncome(y, m){
+  const S = summary(y, m ? [m] : null);
+  const prod = {}, course = {};
+  S.rv.forEach(r => {
+    if (r.group === 'product'){ const o = prod[r.productId] || (prod[r.productId] = {qty:0, sales:0, fee:0, cost:0}); o.qty += r.qty; o.sales += r.sales; o.fee += r.fee; o.cost += r.cost; }
+    if (r.group === 'phone'){ const o = course[r.courseId] || (course[r.courseId] = {qty:0, sales:0, fee:0}); o.qty += r.qty; o.sales += r.sales; o.fee += r.fee; }
   });
-  const list = Object.entries(by).sort((a,b) => b[1].gross - a[1].gross);
-  const gross = list.reduce((a,[,o]) => a + o.gross, 0), fee = gross * fr, net = gross - fee;
-  const exps = db.expenses.filter(e => e.scope === 'atmCourse' && inPeriod(e));
-  const expTotal = exps.reduce((a,e) => a + (Number(e.amount)||0), 0);
-  const profit = net - expTotal;
-  const profitEx = exVat(gross) - fee - exps.reduce((a,e) => a + vatOff(Number(e.amount)||0, e.vat), 0);
+  return { S, prod, course };
+}
+// "Profit" of all products or all courses: sales less the card fee only, before any other expense
+function feeOnlyCard(title, period, nameHead, qtyHead, map, nameOf, note){
+  const list = Object.entries(map).sort((a,b) => b[1].sales - a[1].sales);
+  const sales = list.reduce((a,[,o]) => a + o.sales, 0), fee = list.reduce((a,[,o]) => a + o.fee, 0);
   return `<div class="card">
-    <div class="card-h"><div><h2>רווח כל הקורסים</h2><div class="sub">${esc(period)}</div></div>
-      <a class="btn ghost sm" href="#atmExp">להוצאות הקורסים</a></div>
-    ${detailTable('הכנסות לפי קורס', ['קורס','רכישות','הכנסה','עמלת סליקה','הכנסה נקייה'], ['t','n','m','m','m'],
-        list.map(([id,o]) => [esc(phoneName(id)), o.qty, o.gross, o.gross*fr, o.gross*(1-fr)]), 'סה"כ', [gross, fee, net])}
-    <h3 class="sec-title">מההכנסה לרווח</h3>
-    <div class="table-wrap"><table class="tbl detail-tbl"><tbody>
-      <tr><td>הכנסה נקייה מכל הקורסים</td><td class="num">${money(net)}</td></tr>
-      <tr><td>פחות הוצאות משתנות - קורסים (מלשונית "אטמוספירה - הוצאות")</td><td class="num">−${money(expTotal)}</td></tr>
-    </tbody></table></div>
-    <div class="grand-total"><span>רווח כל הקורסים</span><b class="${profit>=0?'pos':'neg'}">${money(profit)}</b><span class="sub">בהפחתת מע"מ: ${money(profitEx)}</span></div>
-    <p class="sub" style="margin:10px 0 0">ההוצאות הקבועות של אטמוספירה לא נכללות כאן, כי הן משותפות למוצרים ולקורסים. הן נכללות בתמונת המצב.</p>
+    <div class="card-h"><div><h2>${esc(title)}</h2><div class="sub">${esc(period)} · אחרי עמלת סליקה בלבד</div></div></div>
+    ${detailTable('לפי ' + nameHead, [nameHead, qtyHead, 'מכירות', 'עמלת סליקה', 'רווח'], ['t','n','m','m','m'],
+        list.map(([id,o]) => [esc(nameOf(id)), o.qty, o.sales, o.fee, o.sales - o.fee]), 'סה"כ', [sales, fee, sales - fee])}
+    <div class="grand-total"><span>${esc(title)}</span><b class="pos">${money(sales - fee)}</b><span class="sub">בהפחתת מע"מ: ${money(exVat(sales) - fee)}</span></div>
+    <p class="sub" style="margin:10px 0 0">${note}</p>
   </div>`;
 }
 
@@ -1943,8 +1939,11 @@ function viewProducts(){
     <option value="az" ${state.prodSort==='az'?'selected':''}>לפי א–ב</option>
   </select>`;
   const sorter = state.prodSort==='az' ? (a,b) => String(a.name).localeCompare(String(b.name), 'he') : () => 0;
+  const y = state.year, m = state.salesMonth;
   return salesSection()
-       + sectionFor('products', 'מוצרים (תוספי תזונה)', `רווח ליחידה = מחיר לקוח פחות עלות ליחידה, משלוח ואריזה ועמלת סליקה (${dec(db.settings.feePct)}%).`, picker, null, sorter);
+       + sectionFor('products', 'מוצרים (תוספי תזונה)', `רווח ליחידה = מחיר לקוח פחות עלות ליחידה, משלוח ואריזה ועמלת סליקה (${dec(db.settings.feePct)}%).`, picker, null, sorter)
+       + feeOnlyCard('רווח כל המוצרים', m ? `${MONTH_NAMES[m-1]} ${y}` : `שנת ${y}`, 'מוצר', 'יחידות', atmIncome(y, m).prod, prodName,
+           'לפני עלות המוצרים מהיצרן, משלוח ואריזה והוצאות אטמוספירה. הם יורדים בסיכום הרווח שבלשונית "אטמוספירה - הוצאות".');
 }
 
 /* Expense tabs: the month picker at the top shows one month or the whole year, and every section ends with its total */
@@ -1998,7 +1997,33 @@ function viewAtmExp(){
     'הוצאות חד־פעמיות על הקורסים, למשל הקלטה, פרסום או ציוד. כל הוצאה נספרת רק בחודש של התאריך שלה.', P);
   return F.html + V1.html + V2.html
     + expenseSummaryCard('סיכום הוצאות אטמוספירה', P, [['הוצאות חודשיות קבועות', F.recTotal], ['הוצאות שנתיות קבועות (החלק בתקופה)', F.annPeriod],
-        ['הוצאות משתנות - מוצרים', V1.total], ['הוצאות משתנות - קורסים', V2.total]]);
+        ['הוצאות משתנות - מוצרים', V1.total], ['הוצאות משתנות - קורסים', V2.total]])
+    + atmProfitCard(P);
+}
+
+// Atmosphere bottom line: income from all products and all courses, less all of Atmosphere's expenses
+function atmProfitCard(P){
+  const { S, prod, course } = atmIncome(P.y, P.m);
+  const sum = (map, k) => Object.values(map).reduce((a,o) => a + o[k], 0);
+  const prodNet = sum(prod,'sales') - sum(prod,'fee'), courseNet = sum(course,'sales') - sum(course,'fee'), income = prodNet + courseNet;
+  const goods = sum(prod,'cost');
+  const atmGroups = ['atmMonthly','atmAnnual','atmProd','atmCourse'];
+  const exRows = S.ex.filter(r => atmGroups.includes(r.group));
+  const expenses = exRows.reduce((a,r) => a + r.net, 0);
+  const profit = income - goods - expenses;
+  const profitEx = S.rv.filter(r => r.group==='product' || r.group==='phone').reduce((a,r) => a + r.ex, 0) - exRows.reduce((a,r) => a + r.ex, 0);
+  return `<div class="card">
+    <div class="card-h"><div><h2>רווח אטמוספירה</h2><div class="sub">${esc(P.label)}</div></div></div>
+    ${detailTable('סיכום הכנסות', ['הכנסה','סה"כ בתקופה'], ['t','m'],
+        [['הכנסות מכל המוצרים (מכירות אחרי עמלת סליקה)', prodNet], ['הכנסות מכל הקורסים (מכירות אחרי עמלת סליקה)', courseNet]], 'סה"כ הכנסות', [income])}
+    <h3 class="sec-title">מההכנסות לרווח</h3>
+    <div class="table-wrap"><table class="tbl detail-tbl"><tbody>
+      <tr><td>סה"כ הכנסות</td><td class="num">${money(income)}</td></tr>
+      <tr><td>פחות עלות המוצרים שנמכרו (יצרן, משלוח ואריזה)</td><td class="num">−${money(goods)}</td></tr>
+      <tr><td>פחות כל הוצאות אטמוספירה (מהסיכום שלמעלה)</td><td class="num">−${money(expenses)}</td></tr>
+    </tbody></table></div>
+    <div class="grand-total"><span>רווח אטמוספירה סך הכול</span><b class="${profit>=0?'pos':'neg'}">${money(profit)}</b><span class="sub">בהפחתת מע"מ: ${money(profitEx)}</span></div>
+  </div>`;
 }
 
 function viewRecurring(){
