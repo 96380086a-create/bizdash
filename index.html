@@ -271,7 +271,7 @@ const MONTHS_HE = ['ינו','פבר','מרץ','אפר','מאי','יוני','יו
 const DEFAULT_CATS = ['שיווק ופרסום','תוכנה ושירותים','משרד ותפעול','משלוחים','חומרי קורס','שכר','ביטוח וחשבונאות','אחר'];
 const PAGES = {
   dashboard:'תמונת מצב', tracks:'רזה לנצח - תלמידים', campaigns:'רזה לנצח - קמפיינים', recurring:'רזה לנצח - הוצאות',
-  income:'אטמוספירה - מכירות', products:'אטמוספירה - מוצרים', atmExp:'אטמוספירה - הוצאות', phone:'קורסים טלפוניים',
+  products:'אטמוספירה - מוצרים', phone:'אטמוספירה - קורסים', atmExp:'אטמוספירה - הוצאות',
   staff:'עובדים', tax:'מיסים וסטטוס', reports:'דוחות', settings:'הגדרות וגיבוי'
 };
 
@@ -312,7 +312,7 @@ function emptyDb(){
 }
 /* ============ Version & updates ============ */
 // Raise APP_VERSION with every release uploaded to GitHub: the "check updates" button compares it with the live copy.
-const APP_VERSION = '1.2.0';
+const APP_VERSION = '1.3.0';
 const UPDATE_PAGE = 'https://96380086a-create.github.io/bizdash/index.html';
 const isDesktop = () => !!window.bizdashDesktop;
 // The desktop program keeps the real data on this computer only: no login and no shared server.
@@ -651,7 +651,7 @@ function revenueRows(y){
   db.phoneSales.forEach(x => {
     if (yearOf(x.date)!==y) return;
     const qty = Number(x.qty)||0, sales = qty*(Number(x.price)||0), fee = sales*feeRate(), net = sales - fee;
-    rows.push({d:x.date, ym:ymOf(x.date), name:`קורס טלפוני: ${phoneName(x.courseId)}`, cat:'קורסים טלפוניים', gross:net, net,
+    rows.push({d:x.date, ym:ymOf(x.date), name:`קורס אטמוספירה: ${phoneName(x.courseId)}`, cat:'אטמוספירה - קורסים', gross:net, net,
                ex: exVat(sales) - fee, group:'phone', courseId:x.courseId, qty, sales, fee, inc:true});
   });
   db.sales.forEach(s => {
@@ -811,7 +811,7 @@ const SCHEMA = {
     ]
   },
   phoneCourses:{
-    label:'קורס טלפוני', newLabel:'קורס טלפוני חדש',
+    label:'קורס', newLabel:'קורס חדש',
     fields:[
       {k:'name', l:'שם הקורס', t:'text', req:1},
       {k:'price', l:'מחיר לרכישה', t:'number', req:1}
@@ -825,7 +825,7 @@ const SCHEMA = {
     ]
   },
   phoneSales:{
-    label:'רכישות חודשיות', newLabel:'רישום רכישות לחודש',
+    label:'מכירות קורסים', newLabel:'רישום מכירות לחודש',
     fields:[
       {k:'month', l:'חודש', t:'month', req:1, def:thisMonth},
       {k:'courseId', l:'קורס', t:'ref', ref:'phoneCourses', req:1},
@@ -1261,7 +1261,7 @@ function buildPeriodReport(){
   ex.forEach(r => { cats[r.cat] = (cats[r.cat]||0) + r.net; });
   const catRows = Object.entries(cats).sort((a,b)=>b[1]-a[1]).map(([k,v]) => [k, v, expense ? v/expense : 0]);
   const srcs = {};
-  rv.forEach(r => { const k = r.group==='course' ? `קורס: ${campName(r.campaignId)}` : r.group==='phone' ? `קורס טלפוני: ${phoneName(r.courseId)}` : `מוצר: ${prodName(r.productId)}`; srcs[k] = (srcs[k]||0) + r.net; });
+  rv.forEach(r => { const k = r.group==='course' ? `קורס: ${campName(r.campaignId)}` : r.group==='phone' ? `קורס אטמוספירה: ${phoneName(r.courseId)}` : `מוצר: ${prodName(r.productId)}`; srcs[k] = (srcs[k]||0) + r.net; });
   const srcRows = Object.entries(srcs).sort((a,b)=>b[1]-a[1]).map(([k,v]) => [k, v]);
 
   return {
@@ -1632,13 +1632,13 @@ function incomeDetail(S){
   });
   const phRows = Object.entries(ph).sort((a,b)=>b[1].net-a[1].net).map(([id,o]) => [esc(phoneName(id)), o.qty, o.sales, o.fee, o.net]);
   const phTot = Object.values(ph).reduce((a,o)=>a+o.net,0);
-  return detailTable('הכנסות מקורסים (רווח הקמפיין אחרי עמלת סליקה, מחולק ל-6 חודשים)',
+  return detailTable('רזה לנצח: הכנסות מקמפיינים (רווח הקמפיין אחרי עמלת סליקה, מחולק ל-6 חודשים)',
       ['קמפיין','רווח הקמפיין','חלק חודשי','חודשים בתקופה','הכנסה בתקופה', ...(hasFc ? ['תחזית'] : [])],
-      ['t','m','m','t','m','m'], campRows, 'סה"כ הכנסות מקורסים', [cTot.actual, ...(hasFc ? [cTot.fc] : [])])
-    + detailTable('הכנסות מקורסים טלפוניים (לפי חודש הרכישה, אחרי עמלת סליקה)',
-      ['קורס','רכישות','הכנסה','עמלת סליקה','הכנסה נקייה'], ['t','n','m','m','m'], phRows, 'סה"כ הכנסות מקורסים טלפוניים', [phTot])
-    + detailTable('הכנסות ממוצרים (אחרי עלות המוצר, משלוח ואריזה ועמלת סליקה)',
+      ['t','m','m','t','m','m'], campRows, 'סה"כ הכנסות מקמפיינים', [cTot.actual, ...(hasFc ? [cTot.fc] : [])])
+    + detailTable('אטמוספירה: הכנסות ממוצרים (אחרי עלות המוצר, משלוח ואריזה ועמלת סליקה)',
       ['מוצר','יחידות','מכירות','עלות, משלוח ואריזה','עמלת סליקה','הכנסה נקייה'], ['t','n','m','m','m','m'], prodRows, 'סה"כ הכנסות ממוצרים', [pTot])
+    + detailTable('אטמוספירה: הכנסות מקורסים (לפי חודש הרכישה, אחרי עמלת סליקה)',
+      ['קורס','רכישות','הכנסה','עמלת סליקה','הכנסה נקייה'], ['t','n','m','m','m'], phRows, 'סה"כ הכנסות מקורסים', [phTot])
     + `<div class="grand-total"><span>סה"כ הכנסות</span><b>${money(S.income)}</b>${hasFc ? `<span class="sub">תחזית לחודשים הבאים: ${money(S.incomeForecast)}</span>` : ''}</div>`;
 }
 function expenseDetail(S){
@@ -1746,7 +1746,7 @@ function viewDashboard(){
 
   return `
     <div class="kpis kpis-six">
-      ${kpi('הכנסות מקורסים ומוצרים', money(S.income), 'var(--teal)', `רזה לנצח, קורסים טלפוניים ומוצרים, אחרי ההוצאות שלהם${S.incomeForecast ? ` · תחזית לחודשים הבאים: ${money(S.incomeForecast)}` : ''}`)}
+      ${kpi('הכנסות מקורסים ומוצרים', money(S.income), 'var(--teal)', `רזה לנצח ואטמוספירה (מוצרים וקורסים), אחרי ההוצאות הישירות שלהם${S.incomeForecast ? ` · תחזית לחודשים הבאים: ${money(S.incomeForecast)}` : ''}`)}
       ${kpi('הוצאות ושכר', money(S.expense), 'var(--rose)', `רזה לנצח, אטמוספירה ועובדים${S.forecast ? ` · תחזית לחודשים הבאים: ${money(S.forecast)}` : ''}`)}
       <div class="kpi" style="--c:${S.profit>=0?'var(--teal)':'var(--rose)'}">
         <div class="label">רווח נקי</div>
@@ -1828,7 +1828,7 @@ function viewDashboard(){
     </div>`;
 }
 
-function viewIncome(){
+function salesSection(){
   const y = state.year, m = state.salesMonth;
   const inPeriod = s => yearOf(s.date)===y && (!m || Number(String(s.date).slice(5,7))===m);
   const rows = db.sales.filter(inPeriod);
@@ -1847,9 +1847,38 @@ function viewPhone(){
   const qty = rows.reduce((a,x)=>a+(Number(x.qty)||0),0);
   const gross = rows.reduce((a,x)=>a+(Number(x.qty)||0)*(Number(x.price)||0),0);
   const period = m ? `${MONTH_NAMES[m-1]} ${y}` : `שנת ${y}`;
-  return sectionFor('phoneCourses', 'סוגי הקורסים', 'מגדירים כל קורס פעם אחת. בכל חודש רושמים רק כמה רכשו מכל קורס.', '', null, (a,b)=>String(a.name).localeCompare(String(b.name),'he'))
-       + sectionFor('phoneSales', 'רכישות חודשיות', `${period}: ${num(qty)} רכישות, הכנסה ${money(gross)}, אחרי עמלת סליקה ${money(gross*(1-feeRate()))}. נכנס לתמונת מצב בחודש הרכישה.`, '', inPeriod,
-           (a,b) => String(b.month).localeCompare(String(a.month)) || String(phoneName(a.courseId)).localeCompare(String(phoneName(b.courseId)),'he'));
+  return sectionFor('phoneSales', 'מכירות קורסים', `${period}: ${num(qty)} רכישות, הכנסה ${money(gross)}, אחרי עמלת סליקה ${money(gross*(1-feeRate()))}. נכנס לתמונת מצב בחודש הרכישה.`, '', inPeriod,
+           (a,b) => String(b.month).localeCompare(String(a.month)) || String(phoneName(a.courseId)).localeCompare(String(phoneName(b.courseId)),'he'))
+       + sectionFor('phoneCourses', 'סוגי הקורסים', 'מגדירים כל קורס פעם אחת. בכל חודש רושמים רק כמה רכשו מכל קורס.', '', null, (a,b)=>String(a.name).localeCompare(String(b.name),'he'))
+       + courseProfitCard(rows, inPeriod, period);
+}
+
+// Profit of all the courses in the period: net income from course sales, less the variable course expenses
+function courseProfitCard(rows, inPeriod, period){
+  const fr = feeRate(), by = {};
+  rows.forEach(x => {
+    const o = by[x.courseId] || (by[x.courseId] = {qty:0, gross:0});
+    o.qty += Number(x.qty)||0; o.gross += (Number(x.qty)||0) * (Number(x.price)||0);
+  });
+  const list = Object.entries(by).sort((a,b) => b[1].gross - a[1].gross);
+  const gross = list.reduce((a,[,o]) => a + o.gross, 0), fee = gross * fr, net = gross - fee;
+  const exps = db.expenses.filter(e => e.scope === 'atmCourse' && inPeriod(e));
+  const expTotal = exps.reduce((a,e) => a + (Number(e.amount)||0), 0);
+  const profit = net - expTotal;
+  const profitEx = exVat(gross) - fee - exps.reduce((a,e) => a + vatOff(Number(e.amount)||0, e.vat), 0);
+  return `<div class="card">
+    <div class="card-h"><div><h2>רווח כל הקורסים</h2><div class="sub">${esc(period)}</div></div>
+      <a class="btn ghost sm" href="#atmExp">להוצאות הקורסים</a></div>
+    ${detailTable('הכנסות לפי קורס', ['קורס','רכישות','הכנסה','עמלת סליקה','הכנסה נקייה'], ['t','n','m','m','m'],
+        list.map(([id,o]) => [esc(phoneName(id)), o.qty, o.gross, o.gross*fr, o.gross*(1-fr)]), 'סה"כ', [gross, fee, net])}
+    <h3 class="sec-title">מההכנסה לרווח</h3>
+    <div class="table-wrap"><table class="tbl detail-tbl"><tbody>
+      <tr><td>הכנסה נקייה מכל הקורסים</td><td class="num">${money(net)}</td></tr>
+      <tr><td>פחות הוצאות משתנות - קורסים (מלשונית "אטמוספירה - הוצאות")</td><td class="num">−${money(expTotal)}</td></tr>
+    </tbody></table></div>
+    <div class="grand-total"><span>רווח כל הקורסים</span><b class="${profit>=0?'pos':'neg'}">${money(profit)}</b><span class="sub">בהפחתת מע"מ: ${money(profitEx)}</span></div>
+    <p class="sub" style="margin:10px 0 0">ההוצאות הקבועות של אטמוספירה לא נכללות כאן, כי הן משותפות למוצרים ולקורסים. הן נכללות בתמונת המצב.</p>
+  </div>`;
 }
 
 function campaignPicker(id, current){
@@ -1914,7 +1943,8 @@ function viewProducts(){
     <option value="az" ${state.prodSort==='az'?'selected':''}>לפי א–ב</option>
   </select>`;
   const sorter = state.prodSort==='az' ? (a,b) => String(a.name).localeCompare(String(b.name), 'he') : () => 0;
-  return sectionFor('products', 'מוצרים (תוספי תזונה)', `רווח ליחידה = מחיר לקוח פחות עלות ליחידה, משלוח ואריזה ועמלת סליקה (${dec(db.settings.feePct)}%).`, picker, null, sorter);
+  return salesSection()
+       + sectionFor('products', 'מוצרים (תוספי תזונה)', `רווח ליחידה = מחיר לקוח פחות עלות ליחידה, משלוח ואריזה ועמלת סליקה (${dec(db.settings.feePct)}%).`, picker, null, sorter);
 }
 
 /* Expense tabs: the month picker at the top shows one month or the whole year, and every section ends with its total */
@@ -2047,7 +2077,7 @@ function viewSettings(){
 }
 
 const VIEWS = {
-  dashboard:viewDashboard, income:viewIncome, tracks:viewTracks, phone:viewPhone,
+  dashboard:viewDashboard, tracks:viewTracks, phone:viewPhone,
   campaigns:viewCampaigns, products:viewProducts, recurring:viewRecurring, atmExp:viewAtmExp, staff:viewStaff, tax:viewTax, reports:viewReports, settings:viewSettings
 };
 
@@ -2073,7 +2103,7 @@ function render(){
     : page==='tracks' ? campaignPicker('trackSel', state.trackCamp)
     : page==='settings' ? '' : `
     ${page==='dashboard' ? monthPick('monthSel', state.dashMonth) : ''}
-    ${page==='income' ? monthPick('salesMonthSel', state.salesMonth) : ''}
+    ${page==='products' ? monthPick('salesMonthSel', state.salesMonth) : ''}
     ${page==='phone' ? monthPick('phoneMonthSel', state.phoneMonth) : ''}
     ${page==='recurring' || page==='atmExp' ? monthPick('expMonthSel', state.expMonth) : ''}
     <label class="yearpick">שנה
@@ -2083,7 +2113,8 @@ function render(){
 }
 
 function route(){
-  const p = location.hash.slice(1);
+  let p = location.hash.slice(1);
+  if (p === 'income') p = 'products';   // the sales tab is now part of the products tab
   state.page = PAGES[p] ? p : 'dashboard';
   render();
 }
