@@ -312,7 +312,7 @@ function emptyDb(){
 }
 /* ============ Version & updates ============ */
 // Raise APP_VERSION with every release uploaded to GitHub: the "check updates" button compares it with the live copy.
-const APP_VERSION = '1.4.0';
+const APP_VERSION = '1.4.1';
 const UPDATE_PAGE = 'https://96380086a-create.github.io/bizdash/index.html';
 const isDesktop = () => !!window.bizdashDesktop;
 // The desktop program keeps the real data on this computer only: no login and no shared server.
@@ -1870,8 +1870,6 @@ function feeOnlyCard(title, period, nameHead, qtyHead, map, nameOf, note){
   const sales = list.reduce((a,[,o]) => a + o.sales, 0), fee = list.reduce((a,[,o]) => a + o.fee, 0);
   return `<div class="card">
     <div class="card-h"><div><h2>${esc(title)}</h2><div class="sub">${esc(period)} · אחרי עמלת סליקה בלבד</div></div></div>
-    ${detailTable('לפי ' + nameHead, [nameHead, qtyHead, 'מכירות', 'עמלת סליקה', 'רווח'], ['t','n','m','m','m'],
-        list.map(([id,o]) => [esc(nameOf(id)), o.qty, o.sales, o.fee, o.sales - o.fee]), 'סה"כ', [sales, fee, sales - fee])}
     <div class="grand-total"><span>${esc(title)}</span><b class="pos">${money(sales - fee)}</b><span class="sub">בהפחתת מע"מ: ${money(exVat(sales) - fee)}</span></div>
     <p class="sub" style="margin:10px 0 0">${note}</p>
   </div>`;
