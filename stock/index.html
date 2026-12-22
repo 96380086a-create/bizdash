@@ -443,7 +443,7 @@ try { applyTheme(JSON.parse(localStorage.getItem('atmostock.theme')) || {}); } c
 
 <script>
 'use strict';
-const VERSION = '2.3.2';
+const VERSION = '2.4.0';
 const SEED = null;                 // filled only in the trial file; the public site carries no product data
 const TRIAL = !!SEED;
 const SB_URL = 'https://bczzlvfidtqlvoaushfx.supabase.co';
@@ -483,12 +483,22 @@ const S = { products:[], moves:[], view:null, q:'', show:'all', company:'', mMon
 const live = () => S.products.filter(p => !p.data.archived).sort((a,b) => (a.data.sort??999)-(b.data.sort??999) || a.data.name.localeCompare(b.data.name,'he'));
 const byId = id => S.products.find(p => p.id === id);
 const nameOf = id => byId(id)?.data.name || 'מוצר שנמחק';
-let stockMap = new Map();
+let stockMap = new Map(), fullMap = new Map();
 function recount(){
-  stockMap = new Map();
-  for (const m of S.moves){ if (m.voided) continue; stockMap.set(m.product_id, (stockMap.get(m.product_id) || 0) + m.qty); }
+  stockMap = new Map(); fullMap = new Map();
+  // In the order they were entered; the stock right after the latest count or receipt is what a full capsule means.
+  const ms = S.moves.filter(m => !m.voided).sort((a,b) => String(a.created_at).localeCompare(String(b.created_at)));
+  for (const m of ms){
+    const q = (stockMap.get(m.product_id) || 0) + m.qty; stockMap.set(m.product_id, q);
+    if (m.kind === 'count' || m.kind === 'in') fullMap.set(m.product_id, q);
+  }
 }
 const stockOf = id => stockMap.get(id);               // undefined = never counted
+// What 100% of the capsule is: the supplier's minimum order if set, otherwise the stock after the latest count or receipt.
+function fullOf(p){
+  if (p.data.orderMin) return { n:p.data.orderMin, by:'לפי ההזמנה המינימלית מהספק' };
+  const n = fullMap.get(p.id); return n === undefined ? null : { n, by:'לפי הספירה או כניסת הסחורה האחרונה' };
+}
 function status(p){
   const q = stockOf(p.id), min = p.data.minStock;
   if (q === undefined) return { k:'none', t:'עוד לא נספר' };
@@ -713,13 +723,14 @@ function fullSrc(p){
 const ph = (p, big) => p.data.image && okImg(p.data.thumb)
   ? `<img class="ph" ${big ? `data-img="${esc(p.data.image)}" src="${fullSrc(p)}"` : `src="${p.data.thumb}"`} alt="">`
   : `<span class="ph none" aria-hidden="true">${letter(p)}</span>`;
+const barText = (q, cap) => `${n(q)} מתוך ${n(cap)} (${cap > 0 ? Math.round(Math.max(0, Math.min(1, q/cap))*100) : 0}%)`;
 function meter(p){
   const q = stockOf(p.id), min = p.data.minStock || 0;
   if (q === undefined) return '<span class="cap none" aria-hidden="true"></span>';
-  // The capsule is measured only against the supplier's minimum order: full at that amount, and left empty until it is set.
-  const cap = p.data.orderMin; if (!cap) return '<span class="cap unset" title="עוד לא נקבעה הזמנה מינימלית מהספק" aria-hidden="true"></span>';
-  const f = Math.max(0, Math.min(1, q/cap));
-  return `<span class="cap" style="--f:${f.toFixed(3)}" aria-hidden="true"><i></i>${min && min < cap ? `<u style="--m:${(min/cap).toFixed(3)}"></u>` : ''}</span>`;
+  const full = fullOf(p);
+  if (!full) return '<span class="cap unset" title="עוד אין ספירה או כניסת סחורה" aria-hidden="true"></span>';
+  const cap = full.n, f = cap > 0 ? Math.max(0, Math.min(1, q/cap)) : 0;
+  return `<span class="cap" style="--f:${f.toFixed(4)}" title="${esc(barText(q, cap))}" aria-hidden="true">${f ? '<i></i>' : ''}${min && min < cap ? `<u style="--m:${(min/cap).toFixed(4)}"></u>` : ''}</span>`;
 }
 const level = p => { const st = status(p), q = stockOf(p.id);
   return `<div class="lvl">${meter(p)}<b class="qty ltr num">${q === undefined ? '' : n(q)}</b>${st.t ? `<span class="tag ${st.k}">${st.t}</span>` : ''}</div>`; };
@@ -788,6 +799,7 @@ function productPage(p){
         <div class="big"><b class="qty ltr num">${q === undefined ? '' : n(q)}</b>${st.t ? `<span class="tag ${st.k}">${st.t}</span>` : ''}</div>
         ${meter(p)}
         <ul class="facts">
+          ${q !== undefined && fullOf(p) ? `<li>הפס: <b class="num">${barText(q, fullOf(p).n)}</b>, ${fullOf(p).by}</li>` : ''}
           <li>סופרים לפי: ${esc(d.unit || 'אריזה')}</li>
           <li>${d.orderMin ? `הזמנה מינימלית מהספק: <b class="num">${n(d.orderMin)}</b>` : `<button class="link" data-act="edit" data-id="${id}" data-focus="orderMin">קביעת הזמנה מינימלית מהספק</button>`}</li>
           <li>${d.minStock ? `מינימום במלאי: <b class="num">${n(d.minStock)}</b>` : `<button class="link" data-act="edit" data-id="${id}" data-focus="minStock">קביעת מינימום במלאי</button>`}</li></ul>
