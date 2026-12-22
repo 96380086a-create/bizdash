@@ -126,7 +126,7 @@ label.f small{font-weight:400;color:var(--muted)}
 .cap{position:relative;display:block;flex:1;min-width:4rem;max-width:8rem;height:.875rem;border-radius:99px;background:var(--tint2);border:1px solid var(--line);overflow:hidden}
 .cap i{position:absolute;inset-block:0;inset-inline-start:0;width:calc(var(--f)*100%);background:var(--st);border-radius:99px}
 .cap u{position:absolute;top:-1px;bottom:-1px;inset-inline-start:calc(var(--m)*100%);width:2px;background:var(--ink)}
-.cap.none{background:none;border:1px dashed var(--ctl)}
+.cap.none,.cap.unset{background:none;border:1px dashed var(--ctl)}
 .facts{list-style:none;margin:.5rem 0 0;padding:0;display:grid;gap:.15rem;font-size:.9375rem;color:var(--muted)}
 .facts b{color:var(--ink);font-weight:700}
 .s-bad .cap{border-color:var(--bad)}
@@ -443,7 +443,7 @@ try { applyTheme(JSON.parse(localStorage.getItem('atmostock.theme')) || {}); } c
 
 <script>
 'use strict';
-const VERSION = '2.3.0';
+const VERSION = '2.3.1';
 const SEED = null;                 // filled only in the trial file; the public site carries no product data
 const TRIAL = !!SEED;
 const SB_URL = 'https://bczzlvfidtqlvoaushfx.supabase.co';
@@ -716,8 +716,9 @@ const ph = (p, big) => p.data.image && okImg(p.data.thumb)
 function meter(p){
   const q = stockOf(p.id), min = p.data.minStock || 0;
   if (q === undefined) return '<span class="cap none" aria-hidden="true"></span>';
-  // With a supplier's minimum order the capsule is full at that amount; without one it scales from the stock minimum.
-  const cap = p.data.orderMin || Math.max(min*3, 12), f = Math.max(0, Math.min(1, q/cap));
+  // The capsule is measured only against the supplier's minimum order: full at that amount, and left empty until it is set.
+  const cap = p.data.orderMin; if (!cap) return '<span class="cap unset" title="עוד לא נקבעה הזמנה מינימלית מהספק" aria-hidden="true"></span>';
+  const f = Math.max(0, Math.min(1, q/cap));
   return `<span class="cap" style="--f:${f.toFixed(3)}" aria-hidden="true"><i></i>${min && min < cap ? `<u style="--m:${(min/cap).toFixed(3)}"></u>` : ''}</span>`;
 }
 const level = p => { const st = status(p), q = stockOf(p.id);
