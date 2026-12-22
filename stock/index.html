@@ -262,6 +262,9 @@ dd{margin:0;font-weight:600;white-space:pre-line;overflow-wrap:anywhere}
 .req:hover{background:var(--tint)}
 .req-t{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .req-text{white-space:pre-line;margin:.75rem 0;font-size:1.05rem}
+.reply-h{font-family:var(--disp);font-weight:600;font-size:1.1rem;color:var(--accent);margin-top:1.25rem}
+.reply{background:var(--tint2);border-radius:var(--rs);padding:.6rem .85rem;margin-top:.5rem}
+.reply p{white-space:pre-line;margin:.2rem 0 0}
 
 /* Dialogs */
 dialog{border:0;border-radius:16px;padding:0;width:min(35rem,calc(100vw - 1.5rem));background:var(--paper);color:var(--ink);box-shadow:0 24px 70px rgba(12,43,53,.35);max-height:calc(100vh - 2rem)}
@@ -435,12 +438,12 @@ try { applyTheme(JSON.parse(localStorage.getItem('atmostock.theme')) || {}); } c
 
 <script>
 'use strict';
-const VERSION = '2.1.0';
+const VERSION = '2.2.0';
 const SEED = null;                 // filled only in the trial file; the public site carries no product data
 const TRIAL = !!SEED;
 const SB_URL = 'https://bczzlvfidtqlvoaushfx.supabase.co';
 const SB_KEY = 'sb_publishable_Zfc43osEgOEGFzzsNA0VaQ_OPg8Xy8B';
-const SETUP_SQL = "-- מלאי אטמוספירה: הקמה חד-פעמית. לא נוגע בנתונים של לוח הבקרה. אפשר להריץ שוב בלי נזק.\ncreate table if not exists public.stock_products (\n  id text primary key,\n  data jsonb not null default '{}'::jsonb,\n  version integer not null default 1,\n  updated_at timestamptz not null default now()\n);\ncreate table if not exists public.stock_moves (\n  id text primary key,\n  product_id text not null references public.stock_products(id),\n  qty integer not null,\n  kind text not null check (kind in ('in','sale','ret','loss','count')),\n  day date not null default current_date,\n  voided boolean not null default false,\n  data jsonb not null default '{}'::jsonb,\n  created_at timestamptz not null default now()\n);\ncreate table if not exists public.stock_images (\n  id text primary key,\n  data text not null check (data like 'data:image/%' and length(data) < 1500000),\n  created_at timestamptz not null default now()\n);\ncreate index if not exists stock_moves_created on public.stock_moves (created_at, id);\n\nalter table public.stock_products enable row level security;\nalter table public.stock_moves enable row level security;\nalter table public.stock_images enable row level security;\nrevoke all on public.stock_products, public.stock_moves, public.stock_images from anon, authenticated;\ngrant select, insert, update on public.stock_products, public.stock_moves to authenticated;\ngrant select, insert, delete on public.stock_images to authenticated;\n\ndrop policy if exists \"stock products read\" on public.stock_products;\ndrop policy if exists \"stock products add\" on public.stock_products;\ndrop policy if exists \"stock products change\" on public.stock_products;\ncreate policy \"stock products read\" on public.stock_products for select to authenticated using (true);\ncreate policy \"stock products add\" on public.stock_products for insert to authenticated with check (true);\ncreate policy \"stock products change\" on public.stock_products for update to authenticated using (true) with check (true);\n\ndrop policy if exists \"stock moves read\" on public.stock_moves;\ndrop policy if exists \"stock moves add\" on public.stock_moves;\ndrop policy if exists \"stock moves change\" on public.stock_moves;\ncreate policy \"stock moves read\" on public.stock_moves for select to authenticated using (true);\ncreate policy \"stock moves add\" on public.stock_moves for insert to authenticated with check (true);\ncreate policy \"stock moves change\" on public.stock_moves for update to authenticated using (true) with check (true);\n\ndrop policy if exists \"stock images read\" on public.stock_images;\ndrop policy if exists \"stock images add\" on public.stock_images;\ndrop policy if exists \"stock images remove\" on public.stock_images;\ncreate policy \"stock images read\" on public.stock_images for select to authenticated using (true);\ncreate policy \"stock images add\" on public.stock_images for insert to authenticated with check (true);\ncreate policy \"stock images remove\" on public.stock_images for delete to authenticated using (true);\n\n-- פניות למפתח\ncreate table if not exists public.stock_requests (\n  id text primary key,\n  kind text not null check (kind in ('request','note','bug')),\n  text text not null check (length(text) between 1 and 5000),\n  images jsonb not null default '[]'::jsonb check (jsonb_typeof(images) = 'array' and length(images::text) < 6000000),\n  page text not null default '',\n  version text not null default '',\n  status text not null default 'new' check (status in ('new','done')),\n  reply text not null default '',\n  created_at timestamptz not null default now()\n);\nalter table public.stock_requests enable row level security;\nrevoke all on public.stock_requests from anon, authenticated;\ngrant select, insert, update on public.stock_requests to authenticated;\ndrop policy if exists \"stock requests read\" on public.stock_requests;\ndrop policy if exists \"stock requests add\" on public.stock_requests;\ndrop policy if exists \"stock requests change\" on public.stock_requests;\ncreate policy \"stock requests read\" on public.stock_requests for select to authenticated using (true);\ncreate policy \"stock requests add\" on public.stock_requests for insert to authenticated with check (true);\ncreate policy \"stock requests change\" on public.stock_requests for update to authenticated using (true) with check (true);\n\nnotify pgrst, 'reload schema';\n";
+const SETUP_SQL = "-- מלאי אטמוספירה: הקמה חד-פעמית. לא נוגע בנתונים של לוח הבקרה. אפשר להריץ שוב בלי נזק.\ncreate table if not exists public.stock_products (\n  id text primary key,\n  data jsonb not null default '{}'::jsonb,\n  version integer not null default 1,\n  updated_at timestamptz not null default now()\n);\ncreate table if not exists public.stock_moves (\n  id text primary key,\n  product_id text not null references public.stock_products(id),\n  qty integer not null,\n  kind text not null check (kind in ('in','sale','ret','loss','count')),\n  day date not null default current_date,\n  voided boolean not null default false,\n  data jsonb not null default '{}'::jsonb,\n  created_at timestamptz not null default now()\n);\ncreate table if not exists public.stock_images (\n  id text primary key,\n  data text not null check (data like 'data:image/%' and length(data) < 1500000),\n  created_at timestamptz not null default now()\n);\ncreate index if not exists stock_moves_created on public.stock_moves (created_at, id);\n\nalter table public.stock_products enable row level security;\nalter table public.stock_moves enable row level security;\nalter table public.stock_images enable row level security;\nrevoke all on public.stock_products, public.stock_moves, public.stock_images from anon, authenticated;\ngrant select, insert, update on public.stock_products, public.stock_moves to authenticated;\ngrant select, insert, delete on public.stock_images to authenticated;\n\ndrop policy if exists \"stock products read\" on public.stock_products;\ndrop policy if exists \"stock products add\" on public.stock_products;\ndrop policy if exists \"stock products change\" on public.stock_products;\ncreate policy \"stock products read\" on public.stock_products for select to authenticated using (true);\ncreate policy \"stock products add\" on public.stock_products for insert to authenticated with check (true);\ncreate policy \"stock products change\" on public.stock_products for update to authenticated using (true) with check (true);\n\ndrop policy if exists \"stock moves read\" on public.stock_moves;\ndrop policy if exists \"stock moves add\" on public.stock_moves;\ndrop policy if exists \"stock moves change\" on public.stock_moves;\ncreate policy \"stock moves read\" on public.stock_moves for select to authenticated using (true);\ncreate policy \"stock moves add\" on public.stock_moves for insert to authenticated with check (true);\ncreate policy \"stock moves change\" on public.stock_moves for update to authenticated using (true) with check (true);\n\ndrop policy if exists \"stock images read\" on public.stock_images;\ndrop policy if exists \"stock images add\" on public.stock_images;\ndrop policy if exists \"stock images remove\" on public.stock_images;\ncreate policy \"stock images read\" on public.stock_images for select to authenticated using (true);\ncreate policy \"stock images add\" on public.stock_images for insert to authenticated with check (true);\ncreate policy \"stock images remove\" on public.stock_images for delete to authenticated using (true);\n\nnotify pgrst, 'reload schema';\n";
 
 /* ---------- helpers ---------- */
 const $ = s => document.querySelector(s);
@@ -568,12 +571,6 @@ Object.assign(remote, {
   async getImage(id){ const r = await rest('GET',`stock_images?id=eq.${encodeURIComponent(id)}&select=data`); return r[0]?.data || null; },
   async delImage(id){ await rest('DELETE',`stock_images?id=eq.${encodeURIComponent(id)}`,undefined,'return=minimal'); }
 });
-Object.assign(remote, {
-  async addRequest(r){ try { await rest('POST','stock_requests',[r],'return=minimal'); } catch(e){ if (e.code !== 'DUP') throw e; } },
-  async listRequests(){ return rest('GET','stock_requests?select=id,kind,text,status,created_at&order=created_at.desc&limit=30'); },
-  async getRequest(id){ const r = await rest('GET',`stock_requests?id=eq.${encodeURIComponent(id)}&select=*`); return r[0] || null; },
-  async updateRequest(id, v){ await rest('PATCH',`stock_requests?id=eq.${encodeURIComponent(id)}`, v, 'return=minimal'); }
-});
 const cleanMove = m => ({ id:m.id, product_id:m.product_id, qty:m.qty, kind:m.kind, day:m.day, voided:!!m.voided, data:m.data || {}, created_at:m.created_at || new Date().toISOString() });
 
 /* ---------- trial file: everything stays in this browser ---------- */
@@ -601,7 +598,6 @@ const local = {
     d.moves.push(...b.moves.filter(m => !ms.has(m.id)).map(cleanMove)); this.write(d);
   }
 };
-Object.assign(local, { async listRequests(){ return []; }, async getRequest(){ return null; } });
 const db = TRIAL ? local : remote;
 
 function explain(e){
@@ -609,6 +605,7 @@ function explain(e){
     AUTH:'פג תוקף הכניסה. צריך להיכנס שוב.',
     SETUP:'השרת עוד לא מוכן לזה. צריך להריץ בו פעם אחת את קוד ההקמה המעודכן.',
     FULL:'אין יותר מקום בדפדפן לתמונות בגרסת הניסיון. באתר המשותף אין את המגבלה הזאת.',
+    KEY:e.message,
     CHANGED:'מישהו אחר עדכן את המוצר בינתיים. סגרו, בדקו את הפרטים החדשים ונסו שוב.',
     SERVER:`השרת לא שמר את השינוי (${e.message}). נסו שוב בעוד רגע.` })[e.code] || `משהו השתבש: ${e.message}`;
 }
@@ -863,8 +860,7 @@ function viewSettings(){
   const arch = S.products.filter(p => p.data.archived);
   return `<div class="page-h"><h1>הגדרות</h1></div><div class="settings">
     ${themeHtml()}
-    ${TRIAL ? '' : `<section class="panel"><h2>פניות למפתח</h2><p class="muted">בקשות, הערות ותקלות שנשלחו מכל המשתמשים, ומה נענה עליהן.</p>
-      <button class="btn sm" data-act="feedback">${icon('chat')}פנייה חדשה</button>${requestsHtml()}</section>`}
+    ${TRIAL ? '' : `<section class="panel"><h2>פניות למפתח</h2><p class="muted">בקשות, הערות ותקלות שנשלחו, ומה נענה עליהן.</p>${requestsHtml()}</section>`}
     <section class="panel"><h2>קטלוג מוורד</h2><p class="muted">הוספתם מוצרים או תיקנתם פרטים בקובץ הקטלוג? טוענים אותו כאן, רואים מה חדש ומה השתנה, ומאשרים. המלאי והתנועות לא משתנים.</p><button class="btn sm" data-act="word">בחירת קובץ וורד</button></section>
     <section class="panel"><h2>הורדה לאקסל וגיבוי</h2><p class="muted">הגיבוי כולל גם את התמונות. שחזור מגיבוי מוסיף מוצרים, תנועות ופרטים שחסרים במערכת. הוא לא מוחק ולא משנה את מה שכבר כתוב.</p><div class="row"><button class="btn quiet sm" data-act="csvStock">רשימת המלאי לאקסל</button><button class="btn quiet sm" data-act="backup">הורדת גיבוי</button><button class="btn quiet sm" data-act="restore">שחזור מגיבוי</button></div></section>
     ${arch.length ? `<section class="panel"><h2>מוצרים שהוסתרו</h2><p class="muted">לא מופיעים במלאי ובספירה. ההיסטוריה שלהם נשמרת.</p><div class="hidden-list">${arch.map(p => `<div class="row"><b>${esc(p.data.name)}</b><button class="link" data-act="unhide" data-id="${esc(p.id)}">החזרה לרשימה</button></div>`).join('')}</div></section>` : ''}
@@ -891,21 +887,60 @@ async function snapPage(){
   const x = c.getContext('2d'); x.fillStyle = '#fff'; x.fillRect(0,0,c.width,c.height); x.drawImage(img,0,0,c.width,c.height);
   return c.toDataURL('image/jpeg', .8);
 }
+// Requests go to a private GitHub repository. The key is kept only on this device, never in the site's public code.
+const FB_REPO = '96380086a-create/atmostock-feedback', KEYK = 'atmostock.ghkey';
+const ghKey = () => store.get(KEYK) || '';
+async function gh(method, path, body, key = ghKey()){
+  let r;
+  try { r = await fetch(`https://api.github.com/repos/${FB_REPO}${path}`, { method, cache:'no-store',
+    headers:{ Authorization:`Bearer ${key}`, Accept:'application/vnd.github+json', 'X-GitHub-Api-Version':'2022-11-28', ...(body ? { 'Content-Type':'application/json' } : {}) },
+    body:body ? JSON.stringify(body) : undefined }); }
+  catch(e){ throw new Fail('NET'); }
+  if (r.ok) return r.status === 204 ? null : r.json();
+  if (r.status === 401) throw new Fail('KEY', 'המפתח לא תקין, או שפג תוקפו. הדביקו מפתח חדש בהגדרות.');
+  if (r.status === 403 || r.status === 404) throw new Fail('KEY', 'למפתח אין הרשאה למאגר הפניות. בדקו שבחרתם בו את המאגר atmostock-feedback, עם הרשאות Issues ו-Contents.');
+  if (r.status === 422) throw new Fail('EXISTS');
+  throw new Fail('SERVER', String(r.status));
+}
+async function checkKey(k){
+  k = String(k || '').trim();
+  if (!/^(github_pat_|ghp_)[A-Za-z0-9_]{20,}$/.test(k)) throw new Fail('KEY', 'זה לא נראה כמו מפתח של גיטהאב. מפתח תקין מתחיל ב-github_pat_.');
+  await gh('GET', '', undefined, k);
+  store.set(KEYK, k); return k;
+}
+const b64 = s => s.slice(s.indexOf(',') + 1);
+async function sendRequest(r, retry){
+  const month = new Date().toISOString().slice(0,7), paths = r.images.map((_,i) => `shots/${month}/${r.id}-${i+1}.jpg`);
+  for (let i = 0; i < paths.length; i++){
+    try { await gh('PUT', `/contents/${paths[i]}`, { message:`צילום לפנייה ${r.id}`, content:b64(r.images[i]) }); }
+    catch(e){ if (e.code !== 'EXISTS') throw e; }       // already uploaded in an earlier try
+  }
+  const mark = `<!-- req:${r.id} -->`;
+  if (retry){ const last = await gh('GET', '/issues?state=all&per_page=20'); if (last.some(x => String(x.body || '').includes(mark))) return; }
+  const first = r.text.split('\n')[0].trim();
+  await gh('POST', '/issues', { title:`${FKINDS[r.kind]}: ${first.length > 70 ? first.slice(0,70) + '...' : first}`, labels:[FKINDS[r.kind]],
+    body:`${r.text}\n\n---\nנשלח ממסך: ${placeName(r.page)}\nגרסה: ${r.version}\n${paths.map((p,i) => `\n![צילום ${i+1}](https://github.com/${FB_REPO}/blob/main/${p}?raw=true)`).join('')}\n${mark}` });
+}
+const placeName = h => { let x = String(h || '').replace(/^#/, ''); try { x = decodeURIComponent(x); } catch(e){}
+  if (x.startsWith('p/')) return `דף המוצר ${nameOf(x.slice(2))}`;
+  return ({ stock:'מלאי ומוצרים', moves:'תנועות', count:'ספירת מלאי', settings:'הגדרות' })[x] || 'מלאי ומוצרים'; };
+const keyField = () => `<label class="f full">המפתח לשליחת פניות <small>(מדביקים פעם אחת. נשמר רק במחשב הזה)</small><input name="ghkey" type="password" autocomplete="off" dir="ltr" spellcheck="false"></label>`;
 async function feedbackDialog(){
-  let shots = [], snap = null;
+  let shots = [], snap = null, tries = 0;
   try { snap = await snapPage(); if (okImg(snap)) shots.push({ src:snap, auto:true }); } catch(e){}
-  const reqId = uid(), where = location.hash || '#stock';
+  const reqId = uid().slice(0,13), where = location.hash || '#stock', needKey = !TRIAL && !ghKey();
   open(`<h2>פנייה למפתח</h2><p class="muted">בקשה לשינוי, הערה, או תקלה שמצאתם. כותבים במילים שלכם, ואפשר לצרף צילומי מסך.</p>
     ${TRIAL ? '<p class="after">זו גרסת הניסיון, ומכאן הפנייה לא תישלח. שלחו אותה מהאתר המשותף.</p>' : ''}
     <div class="kinds" role="radiogroup" aria-label="סוג הפנייה">${Object.entries(FKINDS).map(([k,v],i) => `<label><input type="radio" name="fkind" value="${k}" ${i?'':'checked'}>${v}</label>`).join('')}</div>
-    <div class="grid"><label class="f full">מה תרצו לכתוב?<textarea name="text" rows="5" maxlength="5000"></textarea></label></div>
+    <div class="grid"><label class="f full">מה תרצו לכתוב?<textarea name="text" rows="5" maxlength="5000"></textarea></label>${needKey ? keyField() : ''}</div>
     <div class="shots" id="shots"></div>
     <p class="sub" style="margin-top:.5rem">אפשר גם להדביק כאן צילום מסך עם Ctrl+V.</p>${foot('שליחה')}`, async f => {
       const text = f.text.value.trim();
       if (!text) return setErr('כתבו כמה מילים על הפנייה.');
       if (TRIAL) return setErr('מגרסת הניסיון אי אפשר לשלוח. פתחו את האתר המשותף ושלחו משם.');
-      await db.addRequest({ id:reqId, kind:f.fkind.value, text, images:shots.map(s => s.src), page:where, version:VERSION });
-      close(); toast('הפנייה נשלחה. תודה!'); if (page() === 'settings') render();
+      if (!ghKey()){ if (!f.ghkey?.value.trim()) return setErr('חסר המפתח לשליחת פניות. מדביקים אותו פעם אחת, והוא נשמר במחשב הזה.'); await checkKey(f.ghkey.value); }
+      await sendRequest({ id:reqId, kind:f.fkind.value, text, images:shots.map(s => s.src), page:where, version:VERSION }, tries++ > 0);
+      close(); toast('הפנייה נשלחה. תודה!'); reqs = null; if (page() === 'settings') render();
     }, true);
   const box = $('#shots');
   const draw = () => { box.innerHTML = shots.map((s,i) => `<figure><img src="${s.src}" alt="${s.auto ? 'צילום המסך הנוכחי' : 'תמונה מצורפת'}"><figcaption>${s.auto ? 'צילום המסך הנוכחי' : 'תמונה מצורפת'}<button type="button" class="link" data-shot="${i}">הסרה</button></figcaption></figure>`).join('')
@@ -918,34 +953,32 @@ async function feedbackDialog(){
   draw(); dlg.querySelector('[name=text]').focus();
 }
 let reqs = null;
+const kindOf = x => Object.keys(FKINDS).find(k => (x.labels || []).some(l => l.name === FKINDS[k])) || 'note';
 async function loadRequests(){
-  try { reqs = await db.listRequests(); } catch(e){ reqs = e; }
+  try { reqs = (await gh('GET', '/issues?state=all&per_page=30')).filter(x => !x.pull_request); } catch(e){ reqs = e; }
   if (page() === 'settings' && !$('#dlg').open) render();
 }
 function requestsHtml(){
-  if (TRIAL) return '';
-  if (reqs === null){ loadRequests(); return '<p class="sub">טוען...</p>'; }
-  if (reqs instanceof Error) return `<p class="sub">${reqs.code === 'SETUP' ? 'השרת עוד לא מוכן לפניות.' : 'הרשימה לא נטענה.'} <button class="link" data-act="reloadReqs">ניסיון נוסף</button></p>`;
-  if (!reqs.length) return '<p class="sub">עוד לא נשלחו פניות.</p>';
-  return `<ul class="reqs">${reqs.map(r => `<li><button class="req" data-act="viewReq" data-id="${esc(r.id)}"><span class="tag ${r.status === 'done' ? 'ok' : 'warn'}">${FSTATUS[r.status] || esc(r.status)}</span>
-    <span class="req-t"><b>${FKINDS[r.kind] || esc(r.kind)}</b> ${esc(r.text.split('\n')[0].slice(0,90))}</span><span class="sub">${day(r.created_at)}</span></button></li>`).join('')}</ul>`;
+  if (!ghKey()) return `<p class="muted">כדי לשלוח פניות ולראות אותן מהמחשב הזה, מדביקים פעם אחת את המפתח שיצרתם בגיטהאב. הוא נשמר רק במחשב הזה.</p>
+    <div class="row"><input id="ghkey" type="password" autocomplete="off" dir="ltr" spellcheck="false" aria-label="המפתח לשליחת פניות" style="max-width:24rem"><button class="btn sm" data-act="saveKey">שמירת המפתח</button></div><div class="err" id="keyErr" role="alert"></div>`;
+  const head = `<div class="row"><button class="btn sm" data-act="feedback">${icon('chat')}פנייה חדשה</button><button class="link" data-act="dropKey">הסרת המפתח מהמחשב הזה</button></div>`;
+  if (reqs === null){ loadRequests(); return head + '<p class="sub" style="margin-top:.75rem">טוען...</p>'; }
+  if (reqs instanceof Error) return head + `<p class="sub" style="margin-top:.75rem">${reqs.code === 'KEY' ? esc(reqs.message) : 'הרשימה לא נטענה.'} <button class="link" data-act="reloadReqs">ניסיון נוסף</button></p>`;
+  if (!reqs.length) return head + '<p class="sub" style="margin-top:.75rem">עוד לא נשלחו פניות.</p>';
+  return head + `<ul class="reqs">${reqs.map(r => `<li><button class="req" data-act="viewReq" data-id="${r.number}"><span class="tag ${r.state === 'closed' ? 'ok' : 'warn'}">${r.state === 'closed' ? 'טופלה' : r.comments ? 'נענתה' : 'חדשה'}</span>
+    <span class="req-t">${esc(r.title)}</span><span class="sub">${day(r.created_at)}</span></button></li>`).join('')}</ul>`;
 }
-const placeName = h => { let x = String(h || '').replace(/^#/, ''); try { x = decodeURIComponent(x); } catch(e){}
-  if (x.startsWith('p/')) return `דף המוצר ${nameOf(x.slice(2))}`;
-  return ({ stock:'מלאי ומוצרים', moves:'תנועות', count:'ספירת מלאי', settings:'הגדרות' })[x] || 'מלאי ומוצרים'; };
-async function viewRequest(id){
-  let r; try { r = await db.getRequest(id); } catch(e){ return toast(explain(e)); }
-  if (!r) return toast('הפנייה לא נמצאה.');
-  open(`<h2>${FKINDS[r.kind] || esc(r.kind)} <span class="tag ${r.status === 'done' ? 'ok' : 'warn'}">${FSTATUS[r.status] || esc(r.status)}</span></h2>
-    <p class="sub">${day(r.created_at)}. נשלחה ממסך ${esc(placeName(r.page))}, גרסה ${esc(r.version)}.</p>
-    <p class="req-text">${esc(r.text)}</p>
-    ${(r.images || []).filter(okImg).map(s => `<img class="zoom" src="${s}" alt="צילום מסך מצורף">`).join('')}
-    <div class="grid"><label class="f full">תשובת המפתח<textarea name="reply" rows="3">${esc(r.reply)}</textarea></label>
-      <label class="f full" style="display:flex;gap:.5rem;align-items:center"><input type="checkbox" name="done" ${r.status === 'done' ? 'checked' : ''}>הפנייה טופלה</label></div>
-    ${foot('שמירה')}`, async f => {
-      await db.updateRequest(id, { reply:f.reply.value.trim(), status:f.done.checked ? 'done' : 'new' });
-      close(); reqs = null; render(); toast('נשמר');
-    }, true);
+async function viewRequest(n){
+  let r, cs;
+  try { [r, cs] = await Promise.all([gh('GET', `/issues/${n}`), gh('GET', `/issues/${n}/comments?per_page=50`)]); } catch(e){ return toast(explain(e)); }
+  const body = String(r.body || ''), text = body.split('\n---\n')[0], paths = [...body.matchAll(/blob\/main\/(shots\/[^?)\s]+)/g)].map(m => m[1]);
+  open(`<h2>${esc(r.title)}</h2><p class="sub">${day(r.created_at)}. <span class="tag ${r.state === 'closed' ? 'ok' : 'warn'}">${r.state === 'closed' ? 'טופלה' : cs.length ? 'נענתה' : 'חדשה'}</span></p>
+    <p class="req-text">${esc(text)}</p><div id="reqImgs">${paths.map(p => `<img class="zoom" data-path="${esc(p)}" alt="צילום מסך מצורף">`).join('')}</div>
+    ${cs.length ? `<h3 class="reply-h">תשובת המפתח</h3>${cs.map(c => `<div class="reply"><span class="sub">${day(c.created_at)}</span><p>${esc(c.body)}</p></div>`).join('')}` : ''}
+    <div class="err"></div><div class="foot"><button type="button" class="btn" data-act="close">סגירה</button></div>`, close, true);
+  for (const im of dlg.querySelectorAll('img[data-path]')){
+    gh('GET', `/contents/${im.dataset.path}`).then(f => { if (f.content) im.src = 'data:image/jpeg;base64,' + f.content.replace(/\s/g,''); }).catch(() => { im.alt = 'הצילום לא נטען'; });
+  }
 }
 
 /* ---------- dialogs ---------- */
@@ -1198,6 +1231,9 @@ const ACT = {
   word(){ pickFile('.docx', wordFile); }, restore(){ pickFile('.json', restoreFile); },
   async feedback(){ closeMenus(); await feedbackDialog(); },
   viewReq(b){ viewRequest(b.dataset.id); }, reloadReqs(){ reqs = null; render(); },
+  async saveKey(b){ b.disabled = true; $('#keyErr').textContent = '';
+    try { await checkKey($('#ghkey').value); reqs = null; render(); toast('המפתח נשמר במחשב הזה'); } catch(e){ $('#keyErr').textContent = explain(e); } b.disabled = false; },
+  dropKey(){ open('<h2>להסיר את המפתח מהמחשב הזה?</h2><p>מהמחשב הזה לא יהיה אפשר לשלוח פניות עד שתדביקו את המפתח שוב. הפניות שכבר נשלחו לא יימחקו.</p>' + foot('הסרת המפתח'), async () => { store.del(KEYK); reqs = null; close(); render(); toast('המפתח הוסר מהמחשב הזה'); }); },
   clearFilter(){ S.show = 'all'; S.q = ''; S.company = ''; render(); },
   async copy(b){ const p = byId(b.dataset.id);
     const t = [p.data.name, ...FIELDS.filter(([k]) => p.data[k]).map(([k,l]) => `${l}: ${p.data[k]}${k==='price'?' ₪':''}`)].join('\n');
