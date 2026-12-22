@@ -127,6 +127,8 @@ label.f small{font-weight:400;color:var(--muted)}
 .cap i{position:absolute;inset-block:0;inset-inline-start:0;width:calc(var(--f)*100%);background:var(--st);border-radius:99px}
 .cap u{position:absolute;top:-1px;bottom:-1px;inset-inline-start:calc(var(--m)*100%);width:2px;background:var(--ink)}
 .cap.none{background:none;border:1px dashed var(--ctl)}
+.facts{list-style:none;margin:.5rem 0 0;padding:0;display:grid;gap:.15rem;font-size:.9375rem;color:var(--muted)}
+.facts b{color:var(--ink);font-weight:700}
 .s-bad .cap{border-color:var(--bad)}
 .lvl{display:flex;align-items:center;gap:.6rem;min-width:0}
 .qty{font-family:var(--disp);font-weight:600;font-size:1.5rem;line-height:1}
@@ -441,7 +443,7 @@ try { applyTheme(JSON.parse(localStorage.getItem('atmostock.theme')) || {}); } c
 
 <script>
 'use strict';
-const VERSION = '2.2.3';
+const VERSION = '2.3.0';
 const SEED = null;                 // filled only in the trial file; the public site carries no product data
 const TRIAL = !!SEED;
 const SB_URL = 'https://bczzlvfidtqlvoaushfx.supabase.co';
@@ -714,8 +716,9 @@ const ph = (p, big) => p.data.image && okImg(p.data.thumb)
 function meter(p){
   const q = stockOf(p.id), min = p.data.minStock || 0;
   if (q === undefined) return '<span class="cap none" aria-hidden="true"></span>';
-  const cap = Math.max(min*3, 12), f = Math.max(0, Math.min(1, q/cap));
-  return `<span class="cap" style="--f:${f.toFixed(3)}" aria-hidden="true"><i></i>${min ? `<u style="--m:${(min/cap).toFixed(3)}"></u>` : ''}</span>`;
+  // With a supplier's minimum order the capsule is full at that amount; without one it scales from the stock minimum.
+  const cap = p.data.orderMin || Math.max(min*3, 12), f = Math.max(0, Math.min(1, q/cap));
+  return `<span class="cap" style="--f:${f.toFixed(3)}" aria-hidden="true"><i></i>${min && min < cap ? `<u style="--m:${(min/cap).toFixed(3)}"></u>` : ''}</span>`;
 }
 const level = p => { const st = status(p), q = stockOf(p.id);
   return `<div class="lvl">${meter(p)}<b class="qty ltr num">${q === undefined ? '' : n(q)}</b>${st.t ? `<span class="tag ${st.k}">${st.t}</span>` : ''}</div>`; };
@@ -783,7 +786,10 @@ function productPage(p){
         <span class="sub">במלאי עכשיו</span>
         <div class="big"><b class="qty ltr num">${q === undefined ? '' : n(q)}</b>${st.t ? `<span class="tag ${st.k}">${st.t}</span>` : ''}</div>
         ${meter(p)}
-        <p class="sub">סופרים לפי: ${esc(d.unit || 'אריזה')}. ${d.minStock ? `מינימום: ${n(d.minStock)}.` : `<button class="link" data-act="edit" data-id="${id}">קביעת מינימום</button>`}</p>
+        <ul class="facts">
+          <li>סופרים לפי: ${esc(d.unit || 'אריזה')}</li>
+          <li>${d.orderMin ? `הזמנה מינימלית מהספק: <b class="num">${n(d.orderMin)}</b>` : `<button class="link" data-act="edit" data-id="${id}" data-focus="orderMin">קביעת הזמנה מינימלית מהספק</button>`}</li>
+          <li>${d.minStock ? `מינימום במלאי: <b class="num">${n(d.minStock)}</b>` : `<button class="link" data-act="edit" data-id="${id}" data-focus="minStock">קביעת מינימום במלאי</button>`}</li></ul>
         <div class="stock-acts">${q === undefined ? `<button class="btn" data-act="first" data-id="${id}">כמה יש במלאי?</button>`
           : `<button class="btn" data-act="move" data-kind="sale" data-id="${id}">מכירה</button><button class="btn quiet" data-act="move" data-kind="in" data-id="${id}">כניסה</button>`}</div>
         <details class="more"><summary class="btn quiet">${icon('more')}עוד פעולות</summary><div class="menu">
@@ -883,6 +889,10 @@ async function snapPage(){
     else if (el.tagName === 'TEXTAREA') c.textContent = el.value;
     else if (el.type !== 'password') c.setAttribute('value', el.value); });
   root.querySelectorAll('script,dialog,#toast,.gate,input[type=password]').forEach(e => e.remove());
+  // Keep only the site's own parts: things that browser add-ons or the filter put into the page are left out.
+  const own = [[root,'head,body'], ...[['body','.side,.content'], ['.side','.brand,nav,.side-foot'], ['#nav','a']].flatMap(([sel,keep]) => [...root.querySelectorAll(sel)].map(box => [box,keep]))];
+  for (const [box, keep] of own) [...box.children].forEach(e => { if (!e.matches(keep)) e.remove(); });
+  root.querySelectorAll('*').forEach(e => { if (e.localName.includes('-')) e.remove(); });
   const ct = root.querySelector('.content'); if (ct) ct.style.marginTop = (-sy) + 'px';
   const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${W}" height="${H}"><foreignObject x="0" y="0" width="100%" height="100%">${new XMLSerializer().serializeToString(root)}</foreignObject></svg>`;
   const img = new Image(); img.src = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(svg); await img.decode();
@@ -1056,7 +1066,7 @@ function countOne(id){
 }
 const readMin = v => v === '' ? null : (Number.isInteger(Number(v)) && Number(v) >= 0 ? (Number(v) || null) : undefined);
 
-function productDialog(id){
+function productDialog(id, focus){
   const p = id ? byId(id) : null, d = p ? p.data : { unit:'אריזה' }, newId = uid();
   const inp = (k, label, extra='') => `<label class="f">${label}<input name="${k}" value="${esc(d[k] ?? '')}" ${extra}></label>`;
   const num = 'type="number" min="0" step="any" inputmode="decimal"', int = 'type="number" min="0" step="1" inputmode="numeric"';
@@ -1072,7 +1082,8 @@ function productDialog(id){
     ${inp('price',LABEL.price + ' (ש"ח)',num)}${inp('buyPrice',LABEL.buyPrice + ' <small>(כמו שכתוב בדף)</small>')}
     ${inp('bundleQty','מחיר חבילה: כמה יחידות',int)}${inp('bundlePrice','מחיר חבילה: סה"כ (ש"ח)',num)}
     ${inp('buyQty',LABEL.buyQty)}${inp('coupon',LABEL.coupon)}<label class="f full">${LABEL.link}<input name="link" dir="ltr" value="${esc(d.link ?? '')}"></label>
-    ${inp('unit','איך סופרים במלאי <small>(אריזה, סט...)</small>')}${inp('minStock','מינימום במלאי <small>(מתחתיו: להזמין)</small>',int)}</div>
+    ${inp('unit','איך סופרים במלאי <small>(אריזה, סט...)</small>')}${inp('minStock','מינימום במלאי <small>(מתחתיו: להזמין)</small>',int)}
+    ${inp('orderMin','הזמנה מינימלית מהספק <small>(הקפסולה מתמלאת לפיה)</small>',int)}</div>
     ${foot(p ? 'שמירת השינויים' : 'הוספת המוצר', p ? `<button type="button" class="btn quiet" data-act="hide" data-id="${esc(id)}" style="margin-inline-start:auto">הסתרה מהרשימה</button>` : '')}`, async f => {
       const v = { ...d }; for (const el of f.elements) if (el.name) v[el.name] = el.value.trim();
       if (!v.name) return setErr('חסר שם המוצר.');
@@ -1081,6 +1092,7 @@ function productDialog(id){
       v.price = Number(v.price); v.bundleQty = v.bundleQty === '' ? null : Number(v.bundleQty); v.bundlePrice = v.bundlePrice === '' ? null : Number(v.bundlePrice);
       if (!!v.bundleQty !== !!v.bundlePrice || (v.bundleQty && (v.bundleQty < 2 || !Number.isInteger(v.bundleQty)))) return setErr('במחיר חבילה צריך גם כמות (2 או יותר) וגם סכום.');
       v.minStock = readMin(v.minStock); if (v.minStock === undefined) return setErr('המינימום צריך להיות מספר שלם.');
+      v.orderMin = readMin(v.orderMin); if (v.orderMin === undefined) return setErr('ההזמנה המינימלית מהספק צריכה להיות מספר שלם.');
       v.unit = v.unit || 'אריזה';
       if (p) await (pic === undefined ? db.saveProduct(p, v) : savePicture(p, pic, v));
       else { if (pic){ await db.addImage(pic.id, pic.full); v.image = pic.id; v.thumb = pic.thumb; pics.set(pic.id, pic.full); }
@@ -1090,6 +1102,7 @@ function productDialog(id){
   const box = $('#picBox'), take = async file => { setErr(''); try { pic = await readImage(file); box.innerHTML = picBox(); } catch(e){ setErr(e.message); } };
   box.addEventListener('click', e => { const b = e.target.closest('[data-pic]'); if (!b) return; if (b.dataset.pic === 'pick') pickFile('image/*', take); else { pic = null; box.innerHTML = picBox(); } });
   box.takeFile = take;
+  const want = focus && dlg.querySelector(`[name="${focus}"]`); if (want){ want.scrollIntoView({block:'center'}); want.focus(); }
 }
 
 /* ---------- pictures ---------- */
@@ -1230,7 +1243,7 @@ async function restoreFile(file){
 const closeMenus = () => document.querySelectorAll('details.more[open]').forEach(d => { d.open = false; });
 const ACT = {
   close, print(){ window.print(); },
-  move(b){ moveDialog(b.dataset.id, b.dataset.kind); }, first(b){ countOne(b.dataset.id); }, edit(b){ productDialog(b.dataset.id); }, newProduct(){ productDialog(null); },
+  move(b){ moveDialog(b.dataset.id, b.dataset.kind); }, first(b){ countOne(b.dataset.id); }, edit(b){ productDialog(b.dataset.id, b.dataset.focus); }, newProduct(){ productDialog(null); },
   word(){ pickFile('.docx', wordFile); }, restore(){ pickFile('.json', restoreFile); },
   async feedback(){ closeMenus(); await feedbackDialog(); },
   viewReq(b){ viewRequest(b.dataset.id); }, reloadReqs(){ reqs = null; render(); },
