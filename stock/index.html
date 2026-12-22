@@ -443,7 +443,7 @@ try { applyTheme(JSON.parse(localStorage.getItem('atmostock.theme')) || {}); } c
 
 <script>
 'use strict';
-const VERSION = '2.4.0';
+const VERSION = '2.4.1';
 const SEED = null;                 // filled only in the trial file; the public site carries no product data
 const TRIAL = !!SEED;
 const SB_URL = 'https://bczzlvfidtqlvoaushfx.supabase.co';
@@ -496,8 +496,13 @@ function recount(){
 const stockOf = id => stockMap.get(id);               // undefined = never counted
 // What 100% of the capsule is: the supplier's minimum order if set, otherwise the stock after the latest count or receipt.
 function fullOf(p){
-  if (p.data.orderMin) return { n:p.data.orderMin, by:'לפי ההזמנה המינימלית מהספק' };
-  const n = fullMap.get(p.id); return n === undefined ? null : { n, by:'לפי הספירה או כניסת הסחורה האחרונה' };
+  let n, by;
+  if (p.data.orderMin){ n = p.data.orderMin; by = 'לפי ההזמנה המינימלית מהספק'; }
+  else if (fullMap.has(p.id)){ n = fullMap.get(p.id); by = 'לפי הספירה או כניסת הסחורה האחרונה'; }
+  // Below the stock minimum the capsule is never full: when the minimum is higher, it is the 100%.
+  const min = p.data.minStock || 0;
+  if (min && !(n >= min)){ n = min; by = 'לפי המינימום במלאי'; }
+  return n === undefined ? null : { n, by };
 }
 function status(p){
   const q = stockOf(p.id), min = p.data.minStock;
@@ -1066,7 +1071,7 @@ function countOne(id){
   const p = byId(id), moveId = uid();
   open(`<h2>${esc(p.data.name)}</h2><p class="muted">כמה יש עכשיו על המדף? סופרים לפי: ${esc(p.data.unit||'אריזה')}.</p>
     <div class="grid"><label class="f">כמות במלאי<input name="qty" type="number" min="0" step="1" inputmode="numeric"></label>
-    <label class="f">מינימום להזמנה <small>(לא חובה)</small><input name="min" type="number" min="0" step="1" value="${p.data.minStock ?? ''}" inputmode="numeric"></label></div>${foot('שמירה')}`, async f => {
+    <label class="f">מינימום במלאי <small>(מתחתיו: להזמין. לא חובה)</small><input name="min" type="number" min="0" step="1" value="${p.data.minStock ?? ''}" inputmode="numeric"></label></div>${foot('שמירה')}`, async f => {
       const q = Number(f.qty.value);
       if (f.qty.value === '' || !Number.isInteger(q) || q < 0) return setErr('רשמו מספר שלם. אם אין במלאי, רשמו 0.');
       const min = readMin(f.min.value); if (min === undefined) return setErr('המינימום צריך להיות מספר שלם.');
